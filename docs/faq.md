@@ -16,7 +16,7 @@
 
 ## Cost and accounts
 
-**Do I need an account?** Marketplace version 26.1222.2 lets you work locally on Free without a Moesis account. Sign in for account-connected features or a paid plan. Your coding agent or provider may require its own account. The [26.1219.3 source edition](../apps/vscode/README.md#your-free-project) still requires Moesis sign-in to start new work.
+**Do I need an account?** In 26.1222.2, both the source edition and the Marketplace extension support Free local work without a Moesis account. Sign in for account-connected features or a paid plan. Your coding agent or provider may require its own account.
 
 **What can incur charges?** Check your account terms and the charges of your agent or model provider before sending work.
 

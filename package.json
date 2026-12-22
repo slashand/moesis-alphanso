@@ -13,7 +13,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @moesis/alphanso run build && pnpm --filter @moesis/moesis --filter @moesis/workspace --filter @moesis/protocol --filter @moesis/ui run build && pnpm --filter moesis run build",
-    "test": "node --test packages/alphanso/test/*.test.mjs tests/*.test.mjs"
+    "test": "node --test packages/alphanso/test/*.test.mjs tests/*.test.mjs apps/vscode/scripts/test-*.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

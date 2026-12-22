@@ -24,7 +24,7 @@ window.moesisResults = function(tools) {
     ${item.links.length ? `<p class="statement-links">${item.links.map(reportLink).join('')}${item.more ? `<span class="muted">and ${Number(item.more).toLocaleString('en-US')} more</span>` : ''}</p>` : ''}</li>`;
 
   const partRow = item => `<li><i class="part-dot ${partTones[item.state]}" aria-hidden="true"></i><button type="button" class="link" data-action="focus" data-path="${escape(item.id)}">${escape(item.id)}</button>
-    <span class="muted">${item.changed ? `${item.changed} changed` : 'uses what changed'}${item.owners.length ? ` · ${item.owners.map(escape).join(', ')}` : ''}</span><span class="part-state ${partTones[item.state]}"${item.checks.length ? ` title="${escape(item.checks.join('\n'))}"` : ''}>${componentStates[item.state]}</span></li>`;
+    <span class="muted">${item.changed ? `${item.changed} changed` : 'uses what changed'}${item.owners.length ? ` · ${item.owners.map(escape).join(', ')}` : ''}</span><span class="part-state ${partTones[item.state]}"${item.checks.length ? ` title="${escape(item.checks.join('\n'))}"` : ''}>${componentStates[item.state]}</span>${item.why ? `<span class="part-why muted">${escape(item.why)}</span>` : ''}</li>`;
 
   /** The parts as one line, so the share that is verified shows before any word is read. */
   function partsBar(components) {
@@ -39,15 +39,15 @@ window.moesisResults = function(tools) {
     const steps = [];
     const earlier = statements.find(item => item.kind === 'interface');
     if (earlier)
-      steps.push(['Places still use the former structure.', 'next-ask', 'Ask the agent to correct them', earlier.links.filter(link => link.path).map(link => link.line ? `${link.path}:${link.line}` : link.path).join(', ')]);
+      steps.push(['Places still use the former structure.', 'next-ask', `Ask ${tools.model().composer?.profileLabel || 'the agent'} to correct them`, earlier.links.filter(link => link.path).map(link => link.line ? `${link.path}:${link.line}` : link.path).join(', ')]);
     const failing = session.checks.find(check => check.status === 'failed');
     if (failing)
-      steps.push([`${failing.label} fails on the files as they are now.`, 'next-ask', 'Ask the agent to find out why', failing.display]);
+      steps.push([`${failing.label} fails on the files as they are now.`, 'next-ask', `Ask ${tools.model().composer?.profileLabel || 'the agent'} to find out why`, failing.display]);
     for (const check of session.checks.filter(item => ['not-run', 'stale', 'unknown'].includes(item.status)).sort((left, right) => Number(left.covers === 'project') - Number(right.covers === 'project')).slice(0, 2))
       steps.push([`${check.label} ${check.status === 'stale' ? 'passed or failed on earlier files' : 'has not run on these files'}.`, 'next-check', check.status === 'stale' ? 'Run it again' : 'Review and run it', check.id]);
     if (!session.criteria.length && verdict.state !== 'failed')
-      steps.push(['What you asked is not written down as a requirement.', 'next-requirement', 'Add what must be true', '']);
-    return steps.slice(0, 3).map(([text, action, label, value]) => `<li><span>${escape(text)}</span><button type="button" class="secondary" data-action="${action}" data-value="${escape(value)}" data-about="${escape(text)}">${label}</button></li>`).join('');
+      steps.push(['Add a requirement to track what counts as success.', 'next-requirement', 'Add what must be true', '']);
+    return steps.slice(0, 3).map(([text, action, label, value]) => `<li><span>${escape(text)}</span><button type="button" class="secondary" data-action="${action}" data-value="${escape(value)}" data-about="${escape(text)}">${escape(label)}</button></li>`).join('');
   }
 
   /** The report about the last message: the answer, its figures, what to do next, and the records behind it on demand. */
@@ -56,12 +56,14 @@ window.moesisResults = function(tools) {
       return pending ? '<section class="report pending" aria-label="Report"><p role="status">Alphanso is comparing the project with how it was before…</p></section>' : '';
     const { changed = 0, components, observedUtc, partial, statements, verdict } = report;
     const nothing = verdict.state === 'nothing';
+    if (nothing && !changed)
+      return '';
     const verified = components.filter(item => item.state === 'verified').length;
     const urgent = statements.filter(item => item.tone === 'attention' && item.kind !== 'verified');
     const steps = nothing ? '' : nextSteps(report);
     return `<section class="report ${escape(verdict.state)}" aria-label="${nothing ? 'Report' : 'Did it accomplish what you asked?'}">
       <header>${window.moesisIcons.svg(marks[verdict.state] ?? 'info', 18)}<div>${nothing ? '' : '<p class="report-question">Did it accomplish what you asked?</p>'}<h3>${escape(verdict.title)}</h3><p>${escape(verdict.text)}</p></div></header>
-      ${nothing ? '' : `<dl class="report-figures"><div><dd>${changed}</dd><dt>${changed === 1 ? 'file changed' : 'files changed'}</dt></div><div><dd>${components.length}</dd><dt>${components.length === 1 ? 'part affected' : 'parts affected'}</dt></div><div><dd>${verified} of ${components.length}</dd><dt>verified now</dt></div></dl>${components.length ? partsBar(components) : ''}`}
+      ${nothing ? '' : `<dl class="report-figures"><div><dd>${changed}</dd><dt>${changed === 1 ? 'file changed' : 'files changed'}</dt></div><div><dd>${components.length}</dd><dt>${components.length === 1 ? 'part affected' : 'parts affected'}</dt></div><div><dd>${verified} of ${components.length}</dd><dt>${components.length === 1 ? 'part verified' : 'parts verified'}</dt></div></dl>${components.length ? partsBar(components) : ''}`}
       ${urgent.length ? `<h4>Needs a look</h4><ul class="statements">${urgent.map(statementRow).join('')}</ul>` : ''}
       ${steps ? `<h4>Next</h4><ul class="report-next">${steps}</ul>` : ''}
       ${components.length ? `<h4>Where it reaches</h4><ul class="report-parts">${components.slice(0, 4).map(partRow).join('')}</ul>${components.length > 4 ? `<details data-key="components"><summary>${plural(components.length - 4, 'more part')}</summary><ul class="report-parts">${components.slice(4).map(partRow).join('')}</ul></details>` : ''}` : ''}
@@ -86,7 +88,7 @@ window.moesisResults = function(tools) {
       <p class="muted">Say what must be true when this is done. A check can decide it, or you do.</p>
       ${criteria.length ? `<ul class="requirements">${criteria.map(requirement).join('')}</ul>` : ''}
       ${criteria.length < criteriaLimit ? `<form class="criterion-form" data-form="criterion"><input type="text" id="criterion-text" maxlength="300" autocomplete="off" aria-label="Requirement" placeholder="The sign-in still works with an old token" value="${escape(draft.text)}">
-      <select id="criterion-check" aria-label="Decided by"><option value="">I decide it myself</option>${keys.map(check => `<option value="${escape(check.key)}"${check.key === draft.check ? ' selected' : ''}>${escape(check.label)}</option>`).join('')}</select>
+      <select id="criterion-check" aria-label="Decided by"><option value="">I decide it myself</option>${keys.length ? `<optgroup label="Alphanso decides it when this check passes">${keys.map(check => `<option value="${escape(check.key)}"${check.key === draft.check ? ' selected' : ''}>${escape(check.label)}</option>`).join('')}</optgroup>` : '<optgroup label="Alphanso has no check for this objective yet"></optgroup>'}</select>
       <button type="submit" class="secondary"${draft.text.trim() ? '' : ' disabled'}>Add</button></form>` : ''}</details>`;
   }
 
@@ -242,13 +244,21 @@ window.moesisResults = function(tools) {
   }
 
   /** Everything recorded about an objective beside its conversation. */
-  function evidence(session, { draft, savedSection }) {
+  function evidence(session, { draft, savedSection, context }) {
     const latest = session.investigations.at(-1);
     const { report } = latest;
     const { assessment } = session;
     const troubled = session.checks.some(check => ['failed', 'running', 'unknown'].includes(check.status));
     const section = (key, label, content, open) => `<details class="section" data-key="${key}" ${open ? 'open' : ''}><summary>${label}</summary>${content}</details>`;
-    return `${requirements(session, draft)}
+    const limits = [...(session.turn?.messages ?? []).flatMap(item => item.runs), session.turn?.live].flatMap(run =>
+      (run?.steps ?? []).flatMap(step => {
+        const reason = step.limitation ?? (!step.output && !step.error && !step.diff && !step.summary && !['pending', 'running'].includes(step.state) ? 'status only' : '');
+        return reason ? [`<li>${escape(run.agent)} · ${escape(step.title)} · ${escape(reason)}</li>`] : [];
+      }));
+    const requests = context && (session.turn?.messages ?? []).flatMap(item => item.runs).filter(run => run.agentManaged || run.usage?.contextRequests?.length);
+    const recent = requests?.at(-1);
+    return `${recent ? context(recent, true) : ''}${requirements(session, draft)}
+      ${limits.length ? section('operation-limits', 'Tool result limits', `<ul>${limits.join('')}</ul>`, false) : ''}
       ${section('checks', `Checks (${session.checks.length})`, `<div class="timeline">${session.checks.map(checkCard).join('') || '<p class="muted">No supported check was planned.</p>'}
         ${session.unsupported.map(item => `<div class="card"><div class="head"><span class="label">${escape(item.label)}</span><span class="status unknown">Unsupported</span></div>
         ${item.scriptText ? `<code>${escape(item.scriptText)}</code>` : ''}<span class="muted">${escape(item.reason)}</span></div>`).join('')}</div>`, troubled || session.checks.length)}

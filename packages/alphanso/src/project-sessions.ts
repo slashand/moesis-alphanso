@@ -39,6 +39,8 @@ export type ProjectEvidence = Readonly<{
   }>;
   inputs: Readonly<{
     identity: string;
+    /** Optional verified runtime and dependency inputs. Older evidence remains unverified for handoffs. */
+    handoff?: HandoffInputs;
     files: number;
     reference: string
   }>;
@@ -174,6 +176,70 @@ export async function projectReference(root: string, name?: string): Promise<Pro
   return { identity: sha256('local-folder\n' + normalized), root: canonical, name: name ?? canonical.split(/[\\/]/).filter(Boolean).at(-1) ?? canonical };
 }
 
+/** Local verification inputs, with no raw environment values or execution authority. */
+export type HandoffInputs = {
+  sources: string;
+  dependencies: string;
+  configuration: string;
+  environment: string;
+  runtime: string;
+  ciCommit?: string
+};
+
+/** Compare independent, complete inputs. Only a CI result for this exact revision can carry over. */
+export function compareHandoffInputs(saved?: HandoffInputs, current?: HandoffInputs, revision?: string, dirty = false) {
+  if (!saved || !current || dirty || (saved.ciCommit !== undefined && (!revision || !saved.ciCommit)))
+    return 'unverified';
+  const fields = ['sources', 'dependencies', 'configuration', 'environment', 'runtime'] as const;
+  if (fields.some(key => !saved[key] || !current[key]))
+    return 'unverified';
+  return fields.some(key => current[key] !== saved[key]) || saved.ciCommit && saved.ciCommit !== revision ? 'stale' : 'current';
+}
+
+function checkEnvironment() {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !removedEnvironment.test(name)));
+}
+
+function handoffInputs(index: ProjectIndex, check: ProjectCheckRecipe, runtime: string, environment: NodeJS.ProcessEnv): HandoffInputs | undefined {
+  const inputs = projectCheckInputs(index, check);
+  if (index.partial || !Object.keys(inputs.files).length || Object.values(inputs.files).some(value => !value))
+    return;
+  const dependencies: string[][] = [];
+  const configuration: string[][] = [];
+  for (const path of [...index.paths].sort()) {
+    if (!/(^|\/)(package\.json|[^/]*lock(?:\.json|\.yaml)?|[^/]*config(?:\.[^/]+)?)$/.test(path))
+      continue;
+    const source = index.sources.get(path);
+    if (!source)
+      return;
+    if (/(^|\/)package\.json$/.test(path)) {
+      try {
+        const manifest = JSON.parse(source.text);
+        // A lock file cannot prove the installed dependency tree.
+        if (['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies'].some(key => Object.keys(manifest[key] ?? {}).length))
+          return;
+      } catch {
+        return;
+      }
+    }
+    (path.includes('lock') || path.endsWith('package.json') ? dependencies : configuration).push([path, source.sha256]);
+  }
+  return { sources: inputs.identity, runtime, dependencies: sha256(JSON.stringify(dependencies)),
+    configuration: sha256(JSON.stringify([check.id, check.cwd, check.args, configuration])),
+    environment: sha256(JSON.stringify(Object.entries(environment).sort(([a], [b]) => a.localeCompare(b)))) };
+}
+
+/** Recheck a host-selected local runtime once for a handoff. No check or provider is run. */
+export async function handoffApplicability(index: ProjectIndex, records: readonly ProjectEvidence[], node?: string) {
+  const runtime = node && await fileSha256(node).catch(() => undefined);
+  const environment = checkEnvironment();
+  return new Map(records.map(record => {
+    const current = runtime && !record.environment ? handoffInputs(index, record.check, runtime, environment) : undefined;
+    const result = record.inputsChangedDuringRun || record.outcome !== 'passed' ? 'unverified' : compareHandoffInputs(record.inputs.handoff, current);
+    return [record.id, result] as const;
+  }));
+}
+
 /** Compare retained evidence with the current saved inputs and name the files that changed. */
 export async function projectEvidenceState(evidence: ProjectEvidence, index: ProjectIndex | undefined): Promise<ProjectEvidenceState> {
   if (!index || evidence.outcome === 'running')
@@ -300,18 +366,18 @@ export class ProjectSessionStore {
     const outputPath = join(directory, 'output.txt');
     const journalPath = join(this.directory(project.identity), 'journal', id + '.json');
     await writeFile(inputsPath, JSON.stringify({ identity: inputs.identity, check: check.id, files: inputs.files }) + '\n', { flag: 'wx' });
+    const environment = checkEnvironment();
     const evidence: ProjectEvidence = {
       id, check, approvedUtc: options.approvedUtc, startedUtc: now(), outcome: 'running',
       ...(options.environment ? { environment: options.environment } : {}), ...(options.batch ? { batch: options.batch } : {}),
       command: { executable, executableSha256, args: check.args, cwd, environment: environmentPolicy },
-      inputs: { identity: inputs.identity, files: Object.keys(inputs.files).length, reference: inputsPath },
+      inputs: { identity: inputs.identity, handoff: handoffInputs(options.index, check, executableSha256, environment), files: Object.keys(inputs.files).length, reference: inputsPath },
       output: { reference: outputPath }
     };
     // The journal is written before dispatch so an interrupted host reports an unknown outcome instead of replaying.
     await writeFile(journalPath, JSON.stringify({ state: 'dispatching', session: sessionId, evidence: id, pid: process.pid, host: hostname(), instance, startedUtc: evidence.startedUtc }) + '\n', { flag: 'wx' });
     await this.update(project, sessionId, current => current && { ...current, evidence: [...current.evidence, evidence] });
     options.started?.(evidence);
-    const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !removedEnvironment.test(name)));
     const output = await open(outputPath, 'wx');
     let written = 0;
     let truncated = false;

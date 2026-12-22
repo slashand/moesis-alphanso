@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { applicationComponent, projectComponents, projectTestPath } from '@moesis/alphanso/project-workspace';
 import type { ProjectIndex } from '@moesis/alphanso/project-workspace';
+import type { Pictures } from './project-pictures.js';
 import { projectHistory } from '@moesis/workspace/project-history';
 import type { ProjectHistory } from '@moesis/workspace/project-history';
 import type { WorkspaceProject } from './project-session-service.js';
@@ -66,8 +67,9 @@ export function historyOf(project: WorkspaceProject, index: ProjectIndex): Promi
 }
 
 /** Collects the facts behind the project pictures from the saved index and the Git history. It runs nothing of the project. */
-export async function projectAtlas(project: WorkspaceProject, index: ProjectIndex): Promise<ProjectAtlas> {
-  return atlasOf(index, await historyOf(project, index));
+export async function projectAtlas(project: WorkspaceProject, index: ProjectIndex, pictures: Pictures): Promise<ProjectAtlas> {
+  const atlas = atlasOf(index, await historyOf(project, index));
+  return { ...atlas, commits: pictures.history === 'off' ? [] : atlas.commits, pairs: pictures.pairs === 'off' ? [] : atlas.pairs };
 }
 
 /** The same facts for files that have no folder here, such as those of a public repository. */

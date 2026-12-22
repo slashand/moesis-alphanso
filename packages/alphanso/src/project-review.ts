@@ -1,3 +1,5 @@
+import { releaseEvidence } from './release-evidence.js';
+import { versionRequest } from './version-comparison.js';
 import { projectTestPath } from './project-intelligence.js';
 import type { ProjectIndex } from './project-intelligence.js';
 import { decidingRun } from './project-sessions.js';
@@ -143,8 +145,10 @@ export function projectReview(session: ProjectSession, history: readonly Project
     warnings.push('Only the latest eight shared decisions are included.');
   if (previous && previous.focus !== focus)
     warnings.push('The investigation scope changed. New results may reflect the new focus.');
+  const request = investigation && versionRequest(investigation.question);
+  const comparison = request && index && !dirty ? releaseEvidence(index, investigation!.question)?.comparison : undefined;
   const state = !index ? 'unavailable' : dirty ? 'unsaved' : blocked ? 'interrupted' : !current ? 'changed'
-    : failed ? 'failed' : repeat ? 'recheck' : !roots.length ? 'locate' : !focus && candidates.length > 1 ? 'clarify'
+    : failed ? 'failed' : repeat ? 'recheck' : comparison ? 'compare' : !roots.length ? 'locate' : !focus && candidates.length > 1 ? 'clarify'
       : !checks.length ? 'unverified' : missing ? 'check' : warnings.length ? 'partial' : 'review';
   const action = {
     unavailable: 'Refresh the saved project before relying on these results.',
@@ -154,6 +158,7 @@ export function projectReview(session: ProjectSession, history: readonly Project
     failed: 'Inspect the failure in ' + failed?.label + ' before accepting this change.',
     recheck: 'Review the changed inputs to ' + repeat?.label + ' and approve a fresh check.',
     locate: 'Name a file, symbol or behavior. No implementation was identified.',
+    compare: request?.reading + '. Review the linked evidence before changing anything.',
     clarify: 'Several files match. Which one should drive the impact analysis?',
     unverified: 'Define a manual verification step. No runnable check was identified.',
     check: 'Review the proposed check ' + missing?.label + ' and its inputs before running it.',
@@ -172,5 +177,5 @@ export function projectReview(session: ProjectSession, history: readonly Project
     ...recurring.slice(0, 3).map(item => 'Prior failures on this project — ' + item.label + ' × ' + item.failed),
     ...warnings, 'Next — ' + action
   ].join('\n');
-  return { action, added, brief, candidates, checks, current, decisions, focus, guidance: guidance.slice(0, maximumGuidance), matches, passed, recurring, related, state, warnings };
+  return { action, added, brief, candidates: request ? [] : candidates, comparison, checks, current, decisions, focus, guidance: guidance.slice(0, maximumGuidance), matches, passed, recurring, related: request ? [] : related, state, warnings };
 }

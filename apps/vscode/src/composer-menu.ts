@@ -1,6 +1,7 @@
 import { projectFile } from '@moesis/workspace/project-source';
 import { AgentFailure } from '@moesis/moesis/agents';
-import { relative, sep } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import type { ComposerChoice, ComposerService, ProfileOwner } from './composer-service.js';
 import { WorkRefusal } from './project-work.js';
@@ -33,10 +34,19 @@ export type ComposerMenuReply = {
   error?: string;
   file?: Omit<ProjectAttachment, 'project'>;
   items?: readonly ComposerMenuItem[];
+  /**
+   * A file that the developer picked and that is no saved source of this project: one from elsewhere on this computer,
+   * a document or a picture. The page reads it like a file that was pasted, with the same limits.
+   */
+  outside?: {
+    name: string;
+    data: string
+  };
   saved?: boolean
 };
 
-const refusedFile = 'Choose a saved text file inside this project. Private and ignored files cannot be attached.';
+/** The largest file that is handed to a page to be read. The page refuses a larger one of its own kind by name. */
+const maximumOutsideBytes = 12 * 1024 * 1024;
 
 /** Validates an attachment named by a page. The session service compares its digest with the saved file. */
 export function decodeAttachment(value: unknown): ProjectAttachment | undefined {
@@ -52,29 +62,49 @@ export function decodeComposerMenu(message: Record<string, unknown>): ComposerMe
   const { choice, kind, project, query, ticket } = message;
   if (kind !== 'attach' && kind !== 'file' && kind !== 'permission' && kind !== 'profile')
     return undefined;
-  if (typeof project !== 'string' || !project || project.length > 64 || typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(ticket))
+  if (typeof project !== 'string' || !project || project.length > 64 || typeof query !== 'string' || query.length > (kind === 'file' ? 1024 : 200) || !Number.isSafeInteger(ticket))
     return undefined;
   if (choice !== undefined && (typeof choice !== 'string' || !choice || choice.length > 120))
     return undefined;
   return { type: 'composerMenu', kind, project, query, ticket: Number(ticket), choice };
 }
 
-/** Asks for one file with the host's own dialog. Only its path and digest reach the page, never its contents. */
+/**
+ * A picked file that is no saved source of the project, for the page to read like one that was pasted. The developer
+ * chose it in the dialog of this computer; nothing is read that they did not pick.
+ */
+async function outsideFile(uri: vscode.Uri): Promise<Omit<ComposerMenuReply, 'ticket' | 'type'>> {
+  const name = basename(uri.fsPath);
+  if (uri.scheme !== 'file')
+    return { error: `Couldn’t attach ${name}. Only a file on this computer can be added.` };
+  try {
+    if ((await stat(uri.fsPath)).size > maximumOutsideBytes)
+      return { error: `Couldn’t attach ${name}. A file can be 12 MB at most.` };
+    return { outside: { name, data: (await readFile(uri.fsPath)).toString('base64') } };
+  } catch {
+    return { error: `Couldn’t attach ${name}. It could not be read. Check that it still exists and that you may open it.` };
+  }
+}
+
+/**
+ * Asks for one file with the host's own dialog. For a saved source of the project only its path and digest reach the
+ * page. Any other file is handed over to be read like one that was pasted.
+ */
 async function attach(chosen: WorkspaceProject, service: ProjectSessionService): Promise<Omit<ComposerMenuReply, 'ticket' | 'type'>> {
   const picked = await vscode.window.showOpenDialog({
     defaultUri: chosen.folder, canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
-    title: 'Attach a saved file of this project', openLabel: 'Attach'
+    title: 'Attach a file', openLabel: 'Attach'
   });
   if (!picked?.length)
     return {};
   const [uri] = picked;
   const path = relative(chosen.root, uri.fsPath).split(sep).join('/');
   if (uri.scheme !== 'file' || !await projectFile(chosen.root, path))
-    return { error: refusedFile };
+    return outsideFile(uri);
   if (vscode.workspace.textDocuments.some(document => document.isDirty && document.uri.toString() === uri.toString()))
-    return { error: 'Save that file first. Alphanso reads saved files only.' };
+    return { error: `Couldn’t attach ${basename(uri.fsPath)}. It has changes that are not saved. Save it first: Alphanso reads saved files only.` };
   const source = (await service.index(chosen, true)).sources.get(path);
-  return source ? { file: { path, sha256: source.sha256 } } : { error: refusedFile };
+  return source ? { file: { path, sha256: source.sha256 } } : outsideFile(uri);
 }
 
 /** The agent of the page that asks. The sidebar has none: it chooses for the next new objective. */

@@ -347,10 +347,20 @@ code { font-family: var(--vscode-editor-font-family, ui-monospace, monospace); f
 .run-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .run details { margin-top: 8px; }
 .run summary { cursor: pointer; }
-.steps { display: grid; gap: 3px; margin: 8px 0; font-size: .94em; }
-.step { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; color: var(--muted); }
-.step-sign { text-align: center; }
-.step.running .step-words { color: var(--text); }
+.turn-update { min-width: 0; margin-block: 14px; }
+.turn-update > .prose { margin-bottom: 8px; }
+.turn-divider { display: flex; align-items: center; gap: 10px; margin-top: 16px; color: var(--muted); font-size: .92em; font-weight: 600; }
+.turn-divider::after { content: ''; flex: 1; border-top: 1px solid var(--glass-border); }
+.steps { display: grid; gap: 9px; margin: 8px 0; padding: 0; font-size: .94em; }
+.step { min-width: 0; border: 1px solid var(--glass-border); border-radius: 5px; background: var(--surface); }
+.step-head { display: flex; gap: 9px; align-items: center; padding: 3px 9px; background: var(--glass); }
+.step-head .step-end { margin-inline-start: auto; color: var(--muted); }
+.step-line { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 7px; padding: 6px 9px; border-top: 1px solid var(--glass-border); }
+.step-label { font-size: .88em; font-weight: 600; letter-spacing: .06em; color: var(--muted); }
+.step-words { overflow-wrap: anywhere; white-space: pre-wrap; font-family: var(--vscode-editor-font-family, ui-monospace, monospace); }
+.step-offset { display: inline-block; margin-inline-end: 8px; font-size: .92em; font-variant-numeric: tabular-nums; color: var(--muted); }
+.step.running .step-state { color: var(--loading); }
+.step.completed .step-state { color: var(--muted); }
 .step.failed .step-state { color: var(--failed); }
 .step-state, .step-paths { font-size: .92em; }
 .agent-plan { display: grid; gap: 3px; margin: 8px 0; padding-inline-start: 22px; list-style: decimal; color: var(--muted); }
@@ -362,7 +372,9 @@ code { font-family: var(--vscode-editor-font-family, ui-monospace, monospace); f
 .run-review { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--glass-border); color: var(--muted); }
 .run-usage { font-size: .88em; }
 .now { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-.now-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now-status { min-width: 0; overflow-wrap: anywhere; }
+.now-clocks { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 3px; font-size: .94em; }
+.now-clocks > span { white-space: nowrap; }
 .now time { flex: none; font-variant-numeric: tabular-nums; }
 .now .secondary { flex: none; margin-inline-start: auto; }
 .now-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--loading); animation: at-work 1.4s ease-in-out infinite; }
@@ -375,10 +387,14 @@ code { font-family: var(--vscode-editor-font-family, ui-monospace, monospace); f
 /* What the agent asks, above the input so it is in view from every tab */
 .request { display: grid; gap: 7px; max-height: 45vh; overflow: auto; margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--pending); border-radius: 3px; background: var(--glass); overflow-wrap: anywhere; }
 .request pre { max-height: 22vh; overflow: auto; margin: 0; padding: 8px; border: 1px solid var(--glass-border); border-radius: 3px; background: var(--surface); font-family: var(--vscode-editor-font-family, ui-monospace, monospace); font-size: .92em; white-space: pre-wrap; }
-.request fieldset { display: grid; gap: 5px; margin: 0; padding: 0; border: 0; }
-.request legend { padding: 0; font-weight: 600; }
-.reply-option { display: flex; align-items: baseline; gap: 7px; }
-.reply-option > span { display: grid; }
+.request fieldset { display: grid; min-width: 0; gap: 5px; margin: 0; padding: 0; border: 0; }
+.request:has(.question-fields) { grid-template-rows: auto minmax(0, 1fr) auto; }
+.question-fields { display: grid; gap: 14px; overflow: auto; padding: 2px 5px 2px 2px; }
+.question-topic { display: block; margin-bottom: 3px; font-size: .92em; font-weight: 400; }
+.request legend { max-width: 100%; padding: 0 0 6px; font-weight: 600; white-space: pre-wrap; }
+.reply-option { display: flex; align-items: baseline; gap: 7px; padding: 6px; border: 1px solid var(--glass-border); border-radius: 4px; cursor: pointer; }
+.reply-option:has(:checked) { border-color: var(--vscode-focusBorder); background: var(--glass); }
+.reply-option > span { display: grid; gap: 2px; min-width: 0; }
 .reply-text, .criterion-form :is(input, select) { min-width: 0; padding: 5px 8px; border: 1px solid var(--field-border); border-radius: 3px; background: var(--vscode-input-background, var(--surface)); color: var(--text); font: inherit; }
 
 /* Did it accomplish what you asked? */
@@ -487,8 +503,9 @@ body.vscode-high-contrast .excerpt, body.vscode-high-contrast-light .excerpt { c
 /* Composer */
 .composer { position: relative; z-index: 5; min-width: 0; padding: 8px; border-top: 1px solid var(--glass-border); background: var(--surface); }
 .composer > #request:empty { display: none; }
+.composer form, #on-deck, #deck-notice { box-sizing: border-box; max-width: 680px; margin-inline: auto; }
 .composer form { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px;
-  box-sizing: border-box; max-width: 680px; margin-inline: auto; padding: 8px 10px 7px;
+  padding: 8px 10px 7px;
   border-radius: 3px; border: 1px solid var(--field-border); background: var(--glass); }
 .composer form:focus-within { border-color: var(--field-focus); }
 .composer textarea { min-width: 0; box-sizing: border-box; resize: none; border: 0; outline: none; background: transparent; line-height: 1.45; padding: 4px 0; }
@@ -499,6 +516,7 @@ body.vscode-high-contrast .excerpt, body.vscode-high-contrast-light .excerpt { c
 .composer-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
 .composer-input:has(.suggested) { grid-template-columns: minmax(0, 1fr) auto auto; }
 .composer textarea.suggested:placeholder-shown { white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer textarea.suggested::placeholder { color: var(--muted); opacity: 1; }
 #follow-up { font-size: .9em; color: var(--muted); background: transparent; border: 1px solid var(--field-border); border-radius: 4px; padding: 3px 6px; margin-top: 2px; }
 #follow-up[hidden] { display: none; }
 .voice { display: flex; align-items: center; gap: 6px; }
@@ -606,7 +624,7 @@ body.vscode-high-contrast .excerpt, body.vscode-high-contrast-light .excerpt { c
 .alphanso details .code-block { margin-top: 6px; }
 .work-line { margin: 6px 0; color: var(--muted); font-size: .94em; font-variant-numeric: tabular-nums; }
 .step-end { display: inline-flex; align-items: baseline; gap: 6px; font-size: .92em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.step-more { grid-column: 2 / -1; display: grid; gap: 4px; min-width: 0; }
+.step-more { display: grid; gap: 4px; min-width: 0; }
 .step-more:empty { display: none; }
 .step-facts { margin: 0; color: var(--dep-strong); line-height: 1.45; }
 .code-block { position: relative; min-width: 0; }
@@ -690,3 +708,170 @@ pre.step-output { max-height: 130px; padding: 6px 34px 6px 9px; overflow: auto; 
   .composer-bar .icon, .composer-bar .chip { width: 24px; }
   .composer-bar #send { padding-inline: 4px; }
 }
+body:not(.map-only) .stage.compact-stage { grid-template-columns: minmax(0, 1fr); }
+body:not(.map-only) .compact-stage > :is(.divider, .map) { display: none; }
+.stage, .composer-bar, .composer-input { min-width: 0; }
+.composer-bar { flex-wrap: wrap; }
+.composer-bar [hidden] { display: none; }
+.composer-bar #send {
+  display:inline-grid; place-items:center; flex:none; width:32px; min-width:32px; height:30px;
+  min-height:30px; padding:0; border-radius:4px; background:var(--vscode-button-background,#2563eb);
+  color:var(--vscode-button-foreground,#fff); border:1px solid transparent;
+}
+.composer-bar #send svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.composer-bar #send .wheel {display:none}
+.composer-bar #send[aria-busy=true] .up {display:none}
+.composer-bar #send[aria-busy=true] .wheel {display:block;animation:moesis-turn .8s linear infinite}
+.composer-bar #send[aria-busy=true] {opacity:1}
+@keyframes moesis-turn {to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.composer-bar #send[aria-busy=true] .wheel{animation:none}}
+@media (forced-colors:active){.composer-bar #send{border:1px solid ButtonText}}
+
+@media (max-height: 490px) {
+  .bar { padding: 4px 8px; gap: 4px; }
+  .bar .titles, .talk-head:has(.tabs:not([hidden])) #objective-title, .talk-head #handoff { display: none; }
+  .talk-head { padding-top: 0; }
+  .tabs { margin-top: 0; }
+  .request { max-height: 26vh; }
+  .composer .feedback { max-height: 15vh; overflow: auto; }
+  .composer form { padding: 4px; }
+  .composer { padding: 4px; }
+  .talk > .notices { max-height: 17vh; }
+}
+
+/* Keep the reading column separate from the operation rail. Long technical content scrolls locally. */
+.prose { font-size: clamp(14px, 1.06em, 16px); line-height: 1.62; max-width: 86ch; min-width: 0; }
+.prose p { margin: .72em 0; }
+.prose :is(h3,h4,h5,h6) { font-size: 1.09em; line-height: 1.35; margin: 1.25em 0 .55em; }
+.prose h3 { font-size: 1.22em; }
+.prose :is(ol,ul) { display: block; padding-inline-start: 1.7em; margin: .6em 0; }
+.prose li { display: list-item; margin: .5em 0; padding-inline-start: .2em; }
+.prose li::marker { color: var(--accent-strong); font-weight: 600; }
+.prose blockquote { margin: .8em 0; border-inline-start: 3px solid var(--dep-strong); padding-inline-start: 1em; }
+.prose hr { border: 0; border-top: 1px solid var(--glass-border); }
+.prose .table-scroll { max-width: 100%; overflow-x: auto; margin: 1em 0; border: 1px solid var(--glass-border); border-radius: 6px; }
+.prose table { width: 100%; border-spacing: 0; font-size: .96em; text-align: start; }
+.prose :is(th,td) { min-width: 9em; vertical-align: top; padding: .56em .82em; border-bottom: 1px solid var(--glass-border); text-align: start; }
+.prose tr:last-child td { border-bottom: 0; }
+.prose th { color: var(--vscode-foreground); font-weight: 650; background: var(--glass); }
+.prose tr:nth-child(even) td { background: color-mix(in srgb, currentColor 4%, transparent); }
+.prose :is(code,.link) { font-size: .92em; }
+.prose code { white-space: pre-wrap; }
+.prose pre, .prose pre code, .steps pre code { white-space: pre; overflow-wrap: normal; }
+.prose pre, .steps pre, .step-words { overflow: auto; min-width: 0; }
+.steps .step-words { white-space: pre; font-family: var(--vscode-editor-font-family, monospace); }
+.step-line + .step-line, .step-line:has(.step-more) { border-top: 1px solid var(--glass-border); padding-top: 6px; }
+.turn-update { margin: 12px 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--glass-border); min-width: 0; }
+.turn-update > details > summary, .run-review summary { cursor: pointer; color: var(--vscode-descriptionForeground); }
+.turn-divider { letter-spacing: .045em; font-size: .92em; margin-block: 14px 5px; }
+.turn-divider:empty { margin-block: 12px 2px; gap: 0; }
+:is(.run,.turn-update,.answer-body,.prose,.turn-update > details,.code-block,.step-more) { min-width: 0; max-inline-size: 100%; }
+.latest-anchor { position:sticky; top:calc(100% - 96px); height:0; z-index:4; text-align:center; pointer-events:none; }
+#jump-latest { background:var(--surface); pointer-events:auto; padding:4px 12px; border-radius:999px; border-color:#e879f9; box-shadow:0 0 0 1px rgba(232,121,249,.5), 0 0 16px 3px rgba(217,70,239,.5), 0 6px 14px rgba(0,0,0,.45); }
+#jump-latest:is(:hover, :focus-visible) { box-shadow:0 0 0 2px rgba(232,121,249,.8), 0 0 20px 5px rgba(217,70,239,.65), 0 6px 14px rgba(0,0,0,.45); }
+#request [hidden] { display: none; }
+.request:has(.question-fields) { overflow: hidden; max-height: 52vh; grid-template-columns: minmax(0,1fr); }
+.request .actions { flex-wrap: wrap; position: sticky; bottom: 0; gap: 5px; }
+.request .run-head { flex-wrap: wrap; }
+.request legend { user-select: text; }
+.question-fields { overscroll-behavior: contain; min-height: 0; }
+.request.focus-question { position: fixed; inset: 4px; z-index: 20; max-height: none; background-color: var(--surface); margin: 0; }
+@media (max-height: 480px) {
+  .request:has(.question-fields):not(.focus-question) { max-height: 45vh; padding: 4px; gap: 3px; }
+  .request .actions button { padding: 3px 6px; }
+}
+
+#on-deck { margin-block: 2px 5px; max-height: 29vh; overflow: auto; overscroll-behavior: contain; }
+#on-deck summary { cursor: pointer; font-size: .94em; color: var(--vscode-descriptionForeground); padding: 2px 4px; }
+#deck-list, .deck-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; overflow-wrap: anywhere; }
+#deck-list { padding: 4px 0 2px; }
+.deck-item { padding: 9px 11px; border: 1px solid var(--glass-border); border-radius: 6px; background: var(--surface, var(--vscode-editorWidget-background)); }
+.deck-item[data-state="waiting"], .deck-item[data-state="handed"] { border-color: var(--vscode-focusBorder, var(--glass-border)); }
+.deck-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; min-width: 0; }
+.deck-advice { margin: 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--vscode-textLink-foreground); line-height: 1.45; white-space: pre-line; }
+.deck-advice small { display: block; margin-top: 3px; color: var(--vscode-descriptionForeground); font-size: .92em; }
+.deck-head .spacer { flex: 1; }
+.deck-mark { display: inline-flex; color: var(--vscode-textLink-foreground); }
+.deck-state { color: var(--vscode-descriptionForeground); font-size: .93em; }
+.deck-text { white-space: pre-wrap; margin: 0; }
+.deck-note, .deck-route { margin: 0; color: var(--vscode-descriptionForeground); font-size: .93em; }
+.deck-item textarea { width: 100%; min-height: 4em; resize: vertical; }
+.deck-item .actions { flex-wrap: wrap; gap: 5px; margin: 0; }
+.deck-item .actions:empty { display: none; }
+.deck-item button { padding: 3px 8px; }
+.deck-head button { padding: 2px 6px; border-color: transparent; background: none; color: var(--vscode-descriptionForeground); }
+.deck-head button:is(:hover, :focus-visible) { color: var(--vscode-foreground); border-color: var(--glass-border); }
+.deck-route { padding-inline: 4px; }
+.deck-assist { display: flex; align-items: flex-start; gap: 7px; padding: 0 4px 2px; color: var(--vscode-descriptionForeground); font-size: .93em; cursor: pointer; }
+.deck-assist input { margin: 2px 0 0; flex: none; accent-color: var(--vscode-button-background); }
+.composer:has(#request .request) #on-deck[open] { max-height: 16vh; }
+@media (hover:hover) and (pointer:fine) {
+  .answer-body > .answer-tools, .asked > .copy-part, .code-block > .copy-part, .step-line > .copy-part { opacity:0; pointer-events:none; }
+  .answer-body:is(:hover, :focus-within) > .answer-tools, :is(.asked,.code-block,.step-line):is(:hover,:focus-within) > .copy-part { opacity:1; pointer-events:auto; }
+}
+.run.live > .now { position:sticky; bottom:0; z-index:3; padding-block:5px; background:var(--surface, var(--vscode-editor-background)); box-shadow:0 19px 0 var(--surface, var(--vscode-editor-background)); }
+.run-advice { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-block:5px; overflow-wrap:anywhere; }
+.run-advice button { padding:2px 8px; }
+.steps .step { padding:0; margin-block:5px; border:0; background:none; }
+.step details > summary { cursor:pointer; color:var(--vscode-descriptionForeground); padding-block:4px; }
+.step details .step-head { display:inline-flex; width:calc(100% - 22px); flex-wrap:wrap; vertical-align:middle; align-items:baseline; }
+.step-title { flex:1 1 8em; overflow-wrap:anywhere; }
+.step details .step-end { flex-wrap:wrap; white-space:normal; }
+.step.failed .step-state { color:var(--vscode-errorForeground); }
+.step details .step-line { border:1px solid var(--glass-border); padding:6px; position:relative; }
+.step details .step-line + .step-line { border-top:0; }
+.step details .step-line > .copy-part { position:absolute; top:4px; inset-inline-end:5px; }
+.step details .step-label { font-size:.8em; color:var(--vscode-descriptionForeground); }
+.step details .step-words, .steps pre, .steps pre code { white-space:pre-wrap; overflow-wrap:anywhere; }
+.step details .step-more .code-block { margin:0; }
+.turn-update .prose, .answer-body .prose { line-height:1.65; overflow-wrap:anywhere; }
+.turn-update .prose p, .answer-body .prose p { margin:.85em 0; }
+/* An ended result shows three lines until it is opened. */
+.step-more:has(> .output-fold:not([open])) pre { overflow: hidden; }
+.step-more:has(> .output-fold:not([open])) pre code { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.output-fold > summary { display: inline-block; cursor: pointer; list-style: none; padding: 1px 0 2px; font-size: .92em; color: var(--vscode-textLink-foreground); }
+.output-fold > summary::-webkit-details-marker { display: none; }
+.output-fold > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.output-fold[open] .fold-more, .output-fold:not([open]) .fold-less { display: none; }
+/* What the agent writes reads quieter than what you wrote. Headings and bold keep a step more weight. */
+body.vscode-dark :is(.turn-update, .answer-body) .prose { color: color-mix(in srgb, var(--text) 76%, var(--surface)); }
+body.vscode-dark :is(.turn-update, .answer-body) .prose :is(h1, h2, h3, h4, h5, h6, strong) { color: color-mix(in srgb, var(--text) 90%, var(--surface)); }
+/* VS Code gives every code element a tinted background. Inside a result it banded each line. */
+.step-more pre code, .code-block pre code { background: none; padding: 0; border-radius: 0; }
+/* Project context that is on is visible without opening it. */
+.context-chip:not(.off) { border-color: color-mix(in srgb, var(--dep-strong) 70%, transparent); background: color-mix(in srgb, var(--dep-strong) 16%, transparent); }
+.operator.answer { position: relative; padding-inline-end: 40px; }
+.operator.answer > .answer-tools { position: absolute; top: 6px; inset-inline-end: 6px; }
+.operator.answer > .answer-tools > div { margin: 0; }
+.report-parts li { flex-wrap: wrap; }
+.report-parts .part-why { flex: 1 1 100%; padding-inline-start: 18px; white-space: normal; overflow: visible; font-size: .93em; }
+/* The steps a staged message goes through. */
+.deck-lanes { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; padding: 0; list-style: none; font-size: .88em; color: var(--vscode-descriptionForeground); }
+.deck-lanes li { display: inline-flex; align-items: center; gap: 5px; }
+.deck-lanes li::before { content: ''; width: 7px; height: 7px; border-radius: 50%; border: 1px solid currentColor; }
+.deck-lanes .done::before { background: currentColor; }
+.deck-lanes .now { color: var(--vscode-foreground); font-weight: 600; }
+.deck-lanes .now::before { background: var(--vscode-textLink-foreground); border-color: var(--vscode-textLink-foreground); box-shadow: 0 0 0 2px color-mix(in srgb, var(--vscode-textLink-foreground) 30%, transparent); }
+.deck-lanes.unsure .now::before { background: var(--pending); border-color: var(--pending); box-shadow: none; }
+/* The run bar leads to the start of its run. */
+.now-status[data-action] { cursor: pointer; }
+/* The tools of a message sit at its top right, on the line of its name. */
+.asked, .run { position: relative; }
+.asked > .copy-part { position: absolute; top: 0; inset-inline-end: 0; margin: 0; }
+.run > .answer-body > .answer-tools { position: absolute; top: 0; inset-inline-end: 0; }
+.run > .answer-body > .answer-tools > div { margin: 0; }
+@media (hover:hover) and (pointer:fine) {
+  .run:is(:hover, :focus-within) > .answer-body > .answer-tools { opacity: 1; pointer-events: auto; }
+}
+/* The banner is a ladder: it names the message whose turn is being read, and a press goes to that message's start. */
+/* It is one line at all times, so changing its text never moves the conversation. */
+/* A long message on one line must never widen the pane: the heading takes no width of its own from its text. */
+.talk-head h2#objective-title { display: flex; align-items: baseline; gap: 10px; max-height: none; min-width: 0; overflow: hidden; contain: inline-size; }
+.rung { flex: 1 1 0; width: 0; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.rung:disabled { cursor: default; }
+.rung:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.rung-count { flex: none; font-size: .78em; font-weight: 400; font-variant-numeric: tabular-nums; }
+.rung-count:empty { display: none; }
+/* Pictures and files pasted into the message, and the look at a picture before it is sent. */
+/* The bar of what could not be added fills the top of the message box, up to its border. */
+.composer form > .composer-issues { margin: -8px -10px 0; }

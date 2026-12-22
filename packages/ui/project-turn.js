@@ -49,94 +49,194 @@ window.moesisTurn = function(tools) {
   function inline(text) {
     const parts = [];
     const keep = html => `\u0000${parts.push(html) - 1}\u0000`;
+    const codeReference = value => {
+      const match = /^([\w@./-]+\.[a-z0-9]+):(\d{1,7})(?:[-–]\d+)?$/i.exec(value);
+      return match && !/^(?:\/|\.\.)/.test(match[1]) ? source(match[1], match[2], value) : `<code>${escape(value)}</code>`;
+    };
     const marked = text.replaceAll('\u0000', '')
       .replace(/\[([^\]\n]{3,600})\](?!\()/g, (whole, inside) => {
         const cited = inside.split(/[,;]\s+/).map(item => /^`?([^`\s][^`]*?):(\d{1,7})(?:\s*[-–]\s*(\d{1,7}))?`?$/.exec(item.trim()));
         return cited.every(match => match && /[./]/.test(match[1])) ? keep(`<span class="cited">${cited.map(match => source(match[1], match[2], match[0].replaceAll('`', ''))).join(' ')}</span>`) : whole;
       })
-      .replace(/`([^`\n]+)`/g, (whole, inside) => keep(`<code>${escape(inside)}</code>`));
+      .replace(/`([^`\n]+)`/g, (whole, inside) => keep(codeReference(inside)));
     return escape(marked).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/\u0000(\d+)\u0000/g, (whole, position) => parts[Number(position)]);
   }
 
-  /** The text of an answer with its headings, lists and code blocks. Markup in it is shown as text. */
+  /** A pipe inside code or an escaped pipe belongs to the cell. */
+  function cells(line) {
+    const row = line.trim().replace(/^\||(?<!\\)\|$/g, '');
+    const parts = [''];
+    let code = false;
+    for (let at = 0; at < row.length; at++) {
+      const c = row[at];
+      if (c === '\\' && row[at + 1] === '|') {
+        parts[parts.length - 1] += '|';
+        at++;
+      } else if (c === '|' && !code) {
+        if (parts.length >= 40)
+          return [];
+        parts.push('');
+      } else {
+        if (c === '`')
+          code = !code;
+        parts[parts.length - 1] += c;
+      }
+    }
+    return parts.map(value => value.trim());
+  }
+
+  /** Render known Markdown blocks only. HTML, images and external link targets are inert. */
+  const recent = new Map();
   function prose(text) {
+    if (text.length > 24000)
+      return renderProse(text);
+    if (!recent.has(text)) {
+      if (recent.size >= 32)
+        recent.delete(recent.keys().next().value);
+      recent.set(text, renderProse(text));
+    }
+    return recent.get(text);
+  }
+
+  function renderProse(text) {
+    const lines = text.split(/\r?\n/);
     const blocks = [];
-    let list;
-    let open;
-    let paragraph = [];
+    const item = row => /^(\s*)(?:([-*•])|(\d{1,6})[.)])\s+(.*)$/.exec(row);
+    let pos = 0;
+    function list(depth) {
+      const first = item(lines[pos]);
+      const tag = first[3] ? 'ol' : 'ul';
+      let html = first[3] && first[3] !== '1' ? `<ol start="${Number(first[3])}">` : `<${tag}>`;
+      while (pos < lines.length) {
+        const entry = item(lines[pos]);
+        if (!entry || entry[1].length !== first[1].length || Boolean(entry[3]) !== Boolean(first[3]))
+          break;
+        pos++;
+        html += '<li>' + inline(entry[4]);
+        while (pos < lines.length) {
+          const next = lines[pos];
+          if (!next.trim()) {
+            pos++;
+            continue;
+          }
+          if (next.search(/\S/) <= first[1].length)
+            break;
+          if (item(next) && depth < 8)
+            html += list(depth + 1);
+          else {
+            html += '<br>' + inline(next.trim());
+            pos++;
+          }
+        }
+        html += '</li>';
+      }
+      return html + `</${tag}>`;
+    }
+    const paragraph = [];
     const flush = () => {
       if (paragraph.length)
-        blocks.push(`<p>${paragraph.map(inline).join('<br>')}</p>`);
-      if (list)
-        blocks.push(`<${list.tag}>${list.items.map(item => `<li>${inline(item)}</li>`).join('')}</${list.tag}>`);
-      paragraph = [];
-      list = undefined;
+        blocks.push('<p>' + paragraph.splice(0).map(inline).join('<br>') + '</p>');
     };
-    for (const row of text.split(/\r?\n/)) {
-      if (open) {
-        if (/^\s*```/.test(row)) {
-          blocks.push(block(open.join('\n')));
-          open = undefined;
-        } else
-          open.push(row);
-        continue;
-      }
-      const heading = /^\s{0,3}#{1,6}\s+(.*)$/.exec(row);
-      const item = /^\s*(?:([-*•])|(\d{1,3})[.)])\s+(.*)$/.exec(row);
-      if (/^\s*```/.test(row)) {
+    while (pos < lines.length) {
+      const row = lines[pos];
+      const fence = /^\s*(```+|~~~+)/.exec(row);
+      const heading = /^\s{0,3}(#{1,6})\s+(.*)$/.exec(row);
+      const divider = row.includes('|') && lines[pos + 1]?.includes('|') ? cells(lines[pos + 1]) : [];
+      if (divider.length && divider.every(value => /^:?-{3,}:?$/.test(value)) && cells(row).length === divider.length) {
         flush();
-        open = [];
-      } else if (heading) {
+        const header = cells(row);
+        const rows = [];
+        pos += 2;
+        while (pos < lines.length && lines[pos].includes('|')) {
+          const fields = cells(lines[pos]);
+          if (fields.length !== header.length)
+            break;
+          rows.push('<tr>' + fields.map(value => '<td>' + inline(value) + '</td>').join('') + '</tr>');
+          pos++;
+        }
+        blocks.push('<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table><thead><tr>' +
+          header.map(value => '<th scope="col">' + inline(value) + '</th>').join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>');
+      } else if (fence) {
         flush();
-        blocks.push(`<h4>${inline(heading[1])}</h4>`);
-      } else if (item) {
-        const tag = item[2] ? 'ol' : 'ul';
-        if (paragraph.length || list && list.tag !== tag)
+        const start = ++pos;
+        while (pos < lines.length && !lines[pos].trimStart().startsWith(fence[1]))
+          pos++;
+        blocks.push(block(lines.slice(start, pos++).join('\n')));
+      } else if (item(row)) {
+        flush();
+        blocks.push(list(0));
+      } else {
+        if (!row.trim() || heading || /^>\s/.test(row) || /^(-{3,}|\*{3,})$/.test(row))
           flush();
-        list ??= { items: [], tag };
-        list.items.push(item[3]);
-      } else if (!row.trim())
-        flush();
-      else if (list)
-        list.items[list.items.length - 1] += ` ${row.trim()}`;
-      else
-        paragraph.push(row);
+        if (heading) {
+          const level = Math.min(6, 2 + heading[1].length);
+          blocks.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+        } else if (/^>\s/.test(row))
+          blocks.push('<blockquote>' + inline(row.slice(2)) + '</blockquote>');
+        else if (/^(-{3,}|\*{3,})$/.test(row))
+          blocks.push('<hr>');
+        else if (row.trim())
+          paragraph.push(row);
+        pos++;
+      }
     }
-    if (open)
-      blocks.push(block(open.join('\n')));
     flush();
     return `<div class="prose">${blocks.join('')}</div>`;
   }
 
   // ---------- What the agent reports ----------
-  const stepSigns = { delete: '−', edit: '✎', execute: '›', fetch: '↓', other: '•', read: '≡', search: '⌕', think: '…' };
-  const stepStates = { failed: 'failed', pending: 'waiting', running: 'running' };
+  const stepNames = { delete: 'Delete', edit: 'Edit', execute: 'Shell', fetch: 'Fetch', other: 'Tool', read: 'Read', search: 'Search', think: 'Think' };
+  const stepStates = { denied: 'Denied', stopped: 'Stopped', cancelled: 'Cancelled', completed: 'Completed', failed: 'Failed', pending: 'Waiting', running: 'Running' };
   const inside = path => !/^([a-z]:)?[\\/]/i.test(path);
   const pathLink = path => inside(path) ? source(path) : `<code>${escape(path)}</code>`;
 
   const lastLines = (text, count) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n|\r/).filter(line => line.trim()).slice(-count).join('\n');
 
-  /** What Alphanso knows about a command and what the command printed last, while it runs or after it failed. */
+  /** The last lines the agent supplied for this command. Output is available only in the live view. */
   function commandRows({ facts = {}, output = '', quiet, state }) {
     const { last, runs, shorter } = facts;
     const words = state === 'failed' ? [] : [runs && `runs ${escape(runs)}`, last && `${last.failed ? 'failed after' : 'took'} ${duration(last.ms)} last time`, shorter && `<code>${escape(shorter.title)}</code> took ${duration(shorter.ms)}`].filter(Boolean);
     const printed = lastLines(output, 6);
+    const more = output.trim() !== printed && output.split('\n').length > 6 ? `<details><summary>Expand captured output</summary>${block(output)}</details>` : '';
     const silence = quiet && !printed && state === 'running' ? `<p class="muted">${[
       quiet.lines ? `${plural(quiet.lines, 'line')} printed` : 'Nothing printed yet', quiet.lines && quiet.silentMs >= 5000 && `nothing new for ${duration(quiet.silentMs)}`,
-      quiet.limitMs && `the agent ends it after ${duration(quiet.limitMs)}`
-    ].filter(Boolean).join(' · ')}. The agent shows the output when the command ends.</p>` : '';
-    return `${silence}${words.length ? `<p class="step-facts">Alphanso: ${words.join(' · ')}</p>` : ''}${printed ? `<div class="code-block" data-part>${copyPart('Copy what it printed')}<pre class="step-output" tabindex="0" aria-label="What the command printed last"><code data-copied>${escape(printed)}</code></pre></div>` : ''}`;
+      quiet.limitMs && `time limit ${duration(quiet.limitMs)}`
+    ].filter(Boolean).join(' · ')}. Output may arrive when the command ends.</p>` : '';
+    return `${silence}${words.length ? `<p class="step-facts">Alphanso: ${words.join(' · ')}</p>` : ''}${printed ? `<div class="code-block" data-part>${copyPart('Copy what it printed')}<pre class="step-output" tabindex="0" aria-label="What the command printed last"><code data-copied>${escape(printed)}</code></pre></div>${more}` : ''}`;
   }
 
-  function stepRow({ began, facts, kind, ms, output, paths, quiet, state, title }) {
+  function stepRow({ began, command, diff, error, limitation, operation, summary, exitCode, facts, kind, ms, offsetMs, output, paths, quiet, reused, state, title }) {
     // An agent on Windows may write the path with the other slash. It is still the same file.
     const named = path => title.replaceAll('\\', '/').includes(path);
     const shown = paths.filter(path => !named(path)).slice(0, 4);
-    const opened = paths.length === 1 && named(paths[0]) && inside(paths[0]);
     const going = began && (state === 'running' || state === 'pending');
-    return `<li class="step ${escape(state)}" data-part><span class="step-sign" aria-hidden="true">${stepSigns[kind] ?? stepSigns.other}</span>
-      <span class="step-words">${opened ? source(paths[0], undefined, title) : escape(title)}${shown.length ? ` <span class="step-paths">${shown.map(pathLink).join(' ')}${paths.length > 4 ? ` +${paths.length - 4}` : ''}</span>` : ''}</span><span class="step-end">${copyPart('Copy this step')}${stepStates[state] ? `<span class="step-state">${stepStates[state]}</span>` : ''}${going ? `<time data-began="${escape(began)}"></time>` : ms >= 1000 ? `<span>${duration(ms)}</span>` : ''}</span>
-      <span hidden data-copied>${escape(title)}</span>${kind === 'execute' && (going || state === 'failed') ? `<div class="step-more">${commandRows({ facts, output, quiet, state })}</div>` : ''}</li>`;
+    const offset = Number.isFinite(offsetMs) && offsetMs >= 0 ? `<span class="step-offset" title="Time from the start of the message">+${duration(offsetMs)}</span>` : '';
+    // What went in: the command, or the files it names. A step that reported only its status repeats nothing.
+    const input = kind === 'execute' && command ? command : '';
+    const files = input ? shown : paths.slice(0, 4);
+    const more = paths.length > 4 ? ' +' + (paths.length - 4) : '';
+    const preview = kind === 'execute' ? commandRows({ facts, quiet: output ? undefined : quiet, state }) : '';
+    // A result that has ended shows its first three lines. The rest opens on request and stays open while the page is redrawn.
+    const channel = (label, body) => {
+      if (!body)
+        return '';
+      const lines = body.split('\n').length;
+      const fold = !going && (lines > 3 || body.length > 360)
+        ? `<details class="output-fold" data-k="${label}-fold"><summary><span class="fold-more">${lines > 3 ? `Show all ${number(lines)} lines` : 'Show all'}</span><span class="fold-less">Show less</span></summary></details>` : '';
+      return `<div class="step-line" data-k="${label}"><span class="step-label">${label}</span><div class="step-more">${block(body)}${fold}</div></div>`;
+    };
+    const status = Object.hasOwn(stepStates, state) ? stepStates[state] : 'Status unavailable';
+    const name = Object.hasOwn(stepNames, kind) ? stepNames[kind] : 'Tool';
+    const key = escape(operation ?? String(offsetMs ?? '') + '-' + title);
+    const reason = limitation === 'withheld' ? ' · Withheld' : limitation === 'truncated' ? ' · Partial result' :
+      limitation === 'empty' || output === '' && !error && !diff && !summary ? ' · Empty output' : '';
+    return `<li class="step ${escape(state)}" data-k="operation-${key}" data-part>
+      <details data-operation="${key}"${going || state === 'failed' ? ' open' : ''}>
+      <summary><span class="step-head"><strong>${name}</strong><span class="step-title">${escape(title)}</span>${offset}<span class="step-end">
+      <span class="step-state">${status}${Number.isInteger(exitCode) ? ' · Exit ' + exitCode : ''}${reused ? ' · Reused' : ''}${reason}</span>
+      ${going ? `<time data-began="${escape(began)}"></time>` : ms >= 1000 ? `<span>${duration(ms)}</span>` : ''}</span></span></summary>
+      ${input || files.length ? `<div class="step-line" data-k="IN"><span class="step-label">IN</span><div class="step-words">${escape(input)}${files.length ? `${input ? ' ' : ''}<span class="step-paths">${files.map(pathLink).join(' ')}${more}</span>` : ''}</div>${copyPart('Copy this step')}</div>` : ''}
+      <span hidden data-copied>${escape(input || [title, ...paths].join(' '))}</span>${preview}${limitation === 'withheld' ? '' : channel('OUT', output) + channel('ERR', error) + channel('DIFF', diff) + channel('SUMMARY', summary)}</details></li>`;
   }
 
   const number = value => Number(value).toLocaleString('en-US');
@@ -146,7 +246,7 @@ window.moesisTurn = function(tools) {
     if (!usage)
       return '';
     return [
-      usage.inputTokens !== undefined && `${number(usage.inputTokens)} tokens read`, usage.cachedTokens ? `${number(usage.cachedTokens)} from its cache` : '', usage.outputTokens !== undefined && `${number(usage.outputTokens)} written`,
+      usage.inputTokens !== undefined && `${number(usage.inputTokens)} tokens read`, usage.cachedTokens ? `${number(usage.cachedTokens)} included from cache` : '', usage.outputTokens !== undefined && `${number(usage.outputTokens)} written`,
       usage.costUsd !== undefined && `$${usage.costUsd.toFixed(usage.costUsd < 1 ? 4 : 2)} by its own account`
     ].filter(Boolean).join(' · ');
   }
@@ -156,32 +256,115 @@ window.moesisTurn = function(tools) {
     return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min${seconds % 60 ? ` ${seconds % 60} s` : ''}`;
   };
 
+  /** Keep adjacent operations together, in the order they were first reported. Never guess a step's position. */
+  function updates(steps, text, dialogue = []) {
+    const questions = count => dialogue.filter(pair => pair.afterStep === count).map(pair =>
+      `<blockquote class="question-pair"><strong>Question</strong><p>${escape(pair.text)}</p><strong>You</strong><p>${escape(pair.answer)}</p></blockquote>`).join('');
+    const groups = [];
+    let cursor = 0;
+    for (const step of steps) {
+      const at = step.answerOffset;
+      if (!Number.isSafeInteger(at) || at < cursor || at > text.length)
+        return { history: steps.length ? [stepGroup('', steps)] : [], tail: text };
+      if (!groups.length || at !== cursor)
+        groups.push({ before: text.slice(cursor, at), rows: [] });
+      groups.at(-1).rows.push(step);
+      cursor = at;
+    }
+    let count = 0;
+    const history = groups.map((group, index) => {
+      const first = count;
+      count += group.rows.length;
+      return stepGroup(group.before, group.rows, index > 0, index) + group.rows.map((_, i) => questions(first + i + 1)).join('');
+    });
+    if (questions(0))
+      history.unshift(questions(0));
+    return { history, tail: text.slice(cursor) };
+  }
+
+  // A quiet rule separates one phase from the next. It carries no words: the text and the tools speak for themselves.
+  const continuation = '<div class="turn-divider" aria-hidden="true"></div>';
+
+  function stepGroup(before, rows, continued = false, index = 0) {
+    const key = rows[0].operation ?? index;
+    return `<div class="turn-update" data-k="phase-${escape(key)}">${before.trim() ? (continued ? continuation : '') + prose(before) : ''}<ul class="steps" data-k="tools">${rows.map(stepRow).join('')}</ul></div>`;
+  }
+
+  /** Older single-line transcripts lost their boundaries. Only suggest paragraph breaks when the phase count agrees.
+   * The stored answer, copy action and tool order never depend on this approximation. */
+  function readableText({ activity, answer, steps }) {
+    const text = answer?.text ?? '';
+    if (!text || text.includes('\n') || !steps.length || steps.some(step => step.answerOffset !== undefined) || activity?.truncated)
+      return text;
+    const count = activity?.phases?.filter(item => item.phase === 'streaming').length;
+    if (!(count > 1))
+      return text;
+    let breaks = 0;
+    const spaced = text.replace(/`[^`]*`|https?:\/\/\S+|[a-z][.!?](?=[A-Z](?:[a-z]+\b|[ ’']))/g, match => {
+      if (match.length !== 2)
+        return match;
+      breaks++;
+      return match + '\n\n';
+    });
+    return breaks === count - 1 ? spaced : text;
+  }
+
   // ---------- What Alphanso does beside the agent ----------
   /** The work so far in figures, counted from what the agent reported. */
-  function workText(work, asked) {
+  function workText(work) {
     if (!work)
       return '';
-    const { commands, edited, read, readAgain, searches, tools: used } = work;
+    const { commands, edited, read, readAgain, searches, tools: used, toolsCompleted } = work;
     return [
       read && `${plural(read, 'file')} read${readAgain ? `, ${number(readAgain)} more than once` : ''}`, searches && `${plural(searches, 'search').replace(/searchs$/, 'searches')}`, commands && plural(commands, 'command'),
-      edited && `${plural(edited, 'file')} edited`, used ? `project tools asked ${used === 1 ? 'once' : `${number(used)} times`}` : asked && read > 3 && 'project tools not asked'
+      edited && `${plural(edited, 'file')} reported edited`, used && `project tools requested ${number(used)} · completed ${number(toolsCompleted)}`
     ].filter(Boolean).join(' · ');
   }
 
   /** Whether the agent used what Alphanso pointed at. It is a count of files, and no claim about what it saved. */
-  function useLine(use) {
+  function useLine(use, agent) {
     if (!use?.pointed || !use.opened && !use.others)
       return '';
-    return `<p class="work-line" role="note"><strong>Alphanso</strong> pointed at ${plural(use.pointed, 'file')}. The agent went to ${use.opened === use.pointed ? use.pointed === 1 ? 'it' : 'all of them' : use.opened ? `${number(use.opened)} of them` : 'none of them'}${use.others ? ` and to ${plural(use.others, 'other file')}` : ' and to no other'}.</p>`;
+    return `<p class="work-line" role="note"><strong>Alphanso</strong> pointed at ${plural(use.pointed, 'file')}. ${escape(agent || 'The agent')} visited ${use.opened === use.pointed ? use.pointed === 1 ? 'it' : 'all of them' : use.opened ? `${number(use.opened)} of them` : 'none of them'}${use.others ? ` and to ${plural(use.others, 'other file')}` : ' and to no other'}.</p>`;
+  }
+
+  /** Delivery is independent of project tools. Older references do not attest to a wire request. */
+  function receipt({ activity, agent, answer, delivery, work }) {
+    const labels = {
+      acknowledged: 'The provider accepted a request with Alphanso context. Whether it used that evidence is unknown.',
+      attached: 'Alphanso context is attached. Dispatch is pending.',
+      delegated: 'This plan step cannot inherit context. Send a direct message to share it.',
+      dispatched: delivery?.responded || answer ? `${agent || 'The agent'} responded. Context was sent. Its use is unknown.` : 'Moesis dispatched the attached context. Receipt is unconfirmed.',
+      empty: 'No relevant saved evidence was found. Name a file or refresh the project.',
+      error: 'Alphanso could not prepare context. Refresh the project before retrying.',
+      failed: 'Context was not dispatched. Check access and sharing before retrying.',
+      local: 'Local only. Choose an agent to share context.',
+      off: `Automatic project context is Off. No brief was attached. ${agent || 'The agent'} can still request permitted project tools.`,
+      omitted: 'Context was omitted for this message. Check sharing before sending again.',
+      preparing: 'Alphanso is preparing local evidence.',
+      prepared: 'Alphanso prepared local evidence. Dispatch is pending.',
+      reused: 'The same conversation retained this context. No duplicate block was added.',
+      unavailable: 'The index was unavailable. Refresh the saved project and try again.',
+      unknown: delivery?.responded ? 'A response arrived. Use of the attached context is unconfirmed.' : 'Delivery is unknown. Check the conversation before retrying.'
+    };
+    const text = labels[delivery?.state] ?? 'Context delivery was not recorded.';
+    const counts = [
+      activity?.exchanges !== undefined && plural(activity.exchanges, 'exchange'),
+      activity?.attempts !== undefined && plural(activity.attempts, 'HTTP attempt'),
+      activity?.offered && 'Project tools offered ' + activity.offered.length,
+      activity?.offered && !work?.tools && 'requested 0 · completed 0',
+      activity?.truncated && 'Earlier activity omitted'
+    ].filter(Boolean);
+    return '<p class="muted">' + escape(text) + '</p>' + (counts.length ? '<p class="muted">' + escape(counts.join(' · ')) + '</p>' : '');
   }
 
   /** What Alphanso read in the message and in the project before the agent started. Nothing of it came from a model. */
   function guideView(live) {
-    const { brief, familiar, guide, references: sent, state, work } = live;
+    const { brief, guide, work } = live;
     if (!guide)
-      return state === 'starting' ? '<p class="muted">Alphanso is reading the project for this message…</p>' : '';
+      return receipt(live);
     const { changed, checks, earlier, look, partial, reading, slow } = guide;
-    const files = list => list.map(item => typeof item === 'string' ? source(item) : `${source(item.path)}${item.at.length ? ` <span class="muted">${item.at.map(name => escape(name.split('@')[0])).join(', ')}</span>` : ''}`).join(', ');
+    const files = list => list.map(item => typeof item === 'string' ? source(item) : `${source(item.path)}${item.reason ? ' (' + escape(item.reason) + ')' : ''}${item.at.length ? ` <span class="muted">${item.at.map(name => escape(name.split('@')[0])).join(', ')}</span>` : ''}`).join(', ');
     const rows = [
       ['Asked before', earlier.length && `<ol>${earlier.map(item => `<li>${escape(item.length > 160 ? `${item.slice(0, 159)}…` : item)}</li>`).join('')}</ol>`],
       ['Changed', changed.length && `${files(changed.slice(0, 5))}${changed.length > 5 ? ` and ${number(changed.length - 5)} more since the last commit` : ' since the last commit'}`],
@@ -189,56 +372,91 @@ window.moesisTurn = function(tools) {
       ['Small checks', checks.length && checks.map(({ covers, display, usualMs }) => `<code>${escape(display)}</code>${covers === 'project' ? ' for the whole project' : ''}${usualMs === undefined ? '' : `, ${duration(usualMs)} last time`}`).join('<br>')],
       ['Slow here', slow.length && slow.map(({ ms, title }) => `<code>${escape(title)}</code>, ${duration(ms)}`).join('<br>')]
     ].filter(([, value]) => value);
-    const counted = workText(work, true);
+    const counted = workText(work);
     const ahead = [look.length && `${plural(look.length, 'likely file')} with ${look.length === 1 ? 'its' : 'their'} lines`, changed.length && plural(changed.length, 'changed file'), checks.length && plural(checks.length, 'small check')].filter(Boolean).join(', ');
-    return `<details class="alphanso" data-key="guide" open><summary><strong>Alphanso looked first</strong>${ahead ? `: ${ahead}` : ''}</summary>
+    return `<details class="alphanso" data-key="guide"><summary><strong>Alphanso looked first</strong>${ahead ? `: ${ahead}` : ''}</summary>
       <p>It reads your message as: ${escape(reading)}.</p>
       <dl>${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
       ${partial ? '<p class="muted">Part of the project could not be read.</p>' : ''}
-      <p class="muted">${familiar ? 'The agent has this from your last message.' : !sent.some(name => contextNames.includes(name)) || stopped(live) ? 'The agent did not receive this.' : state === 'starting' ? 'It goes along with your message, so the agent has less to search for.' : 'The agent received it with your message, so it has less to search for.'} Read on this computer without a model${brief ? `, about ${number(Math.ceil(brief.length / 4 / 50) * 50)} tokens` : ''}.</p>
-      ${brief ? `<details data-key="brief"><summary>The exact text that went along</summary><div class="code-block" data-part>${copyPart('Copy this text')}<pre class="step-output" tabindex="0"><code data-copied>${escape(brief)}</code></pre></div></details>` : ''}</details>
-      ${counted ? `<p class="work-line" role="note">So far: ${escape(counted)}</p>` : ''}${useLine(live.use)}`;
+      ${receipt(live)}
+      ${brief ? `<details data-key="brief"><summary>Prepared context</summary><div class="code-block" data-part>${copyPart('Copy this text')}<pre class="step-output" tabindex="0"><code data-copied>${escape(brief)}</code></pre></div></details>` : ''}</details>
+      ${counted ? `<p class="work-line" role="note">So far: ${escape(counted)}</p>` : ''}${useLine(live.use, live.agent)}`;
   }
 
   // An earlier version named it the project brief.
   const contextNames = ['Alphanso context', 'Project brief'];
-  const along = (names, link) => names.map(name => name === 'Handoff' ? 'the handoff of the work so far' : contextNames.includes(name) ? 'the context from Alphanso' : link(name)).join(', ');
+  // Files added to one message are recorded by their number. They are no place in the project, so they are no link.
+  const along = (names, link) => names.map(name => name === 'Handoff' ? 'the handoff of the work so far' : contextNames.includes(name) ? 'the context from Alphanso' : /^\d+ added files?(?: · |$)/.test(name) ? escape(name) : link(name)).join(', ');
 
   const planList = plan => plan.length ? `<ol class="agent-plan" aria-label="Plan of the agent">${plan.map(step => `<li class="${escape(step.state)}">${escape(step.text)}</li>`).join('')}</ol>` : '';
 
   // ---------- A finished message ----------
-  const outcomes = { failed: 'Failed', limit: 'Reached a limit', 'not-sent': 'Not sent', refused: 'Declined', 'sign-in': 'Sign in needed', stopped: 'Stopped', unknown: 'End unknown' };
+  const outcomes = { completed: 'Completed', failed: 'Failed', limit: 'Reached a limit', 'not-sent': 'Not sent', refused: 'Declined', 'sign-in': 'Sign in needed', stopped: 'Cancelled', unknown: 'Delivery uncertain' };
 
-  function changedList({ changed }) {
+  function changedList({ agent, changed, steps, partial }) {
+    const edits = steps.filter(step => ['edit', 'delete'].includes(step.kind) && step.state === 'completed');
+    if (!changed?.length && edits.length)
+      return `<p class="muted">${escape(agent)} reported ${plural(edits.length, 'edit operation')}. ${changed ? 'Moesis observed no difference in the monitored files.' : 'Saved changes could not be compared.'}${partial ? ' Coverage was partial.' : ''}</p>`;
     if (!changed?.length)
       return '';
-    const state = item => item.before === undefined ? 'new' : item.after === undefined ? 'deleted' : 'changed';
+    const state = item => item.matchesSaved === false ? 'changed again' : item.before === undefined ? 'new' : item.after === undefined ? 'deleted' : 'changed';
+    const matched = changed.filter(item => item.matchesSaved === true).length;
+    const confirmation = matched ? ` · ${matched} still match${matched === 1 ? 'es' : ''} the saved version` : '';
     const others = changed.filter(item => !item.reported).length;
-    return `<details class="run-files" data-key="files"${changed.length <= 6 ? ' open' : ''}><summary>${plural(changed.length, 'changed file')}</summary><ul>${changed.slice(0, 200).map(item =>
-      `<li>${item.after === undefined ? `<code>${escape(item.path)}</code>` : source(item.path)}<span class="muted">${state(item)}${item.reported ? '' : ', not named by the agent'}</span></li>`).join('')}</ul>
-      ${others ? '<p class="muted">A file that the agent did not name changed while it worked. Someone else may have saved it.</p>' : ''}</details>`;
+    return `<details class="run-files" data-key="files"${changed.length <= 6 ? ' open' : ''}><summary>${plural(changed.length, 'changed file')} observed${confirmation}${partial ? ' · partial coverage' : ''}</summary><ul>${changed.slice(0, 200).map(item =>
+      `<li>${item.after === undefined ? `<code>${escape(item.path)}</code>` : source(item.path)}<span class="muted">${state(item)}${item.reported ? '' : ', not named by ' + escape(agent)}</span></li>`).join('')}</ul>
+      ${others ? '<p class="muted">A different file also changed during this turn. Someone else may have saved it.</p>' : ''}</details>`;
   }
 
   /** What Alphanso could compare in the answer. Its notes can go back to the agent as a message that the developer sends. */
-  function reviewed({ id, review }) {
+  function reviewed({ agent, id, review }) {
     if (!review || !review.total && !review.notes.length)
       return '';
-    return `<div class="run-review"><p>${review.total ? `Alphanso found ${review.matched} of ${plural(review.total, 'named place')} in the saved files.` : 'Alphanso compared the answer with the saved files.'} ${review.notes.length ? '' : 'Whether the meaning is right is not checked.'}</p>
-      ${review.notes.length ? `<ul class="turn-notes">${review.notes.map(item => `<li>${escape(item.text)}</li>`).join('')}</ul>${button('Ask the agent to correct this', 'correct', { data: { id } })}` : ''}</div>`;
+    return `<details class="run-review"${review.notes.length ? ' open' : ''}><summary>Alphanso${review.total ? ' · ' + review.matched + ' of ' + plural(review.total, 'line reference') + ' in range' : ' · Review notes'}</summary><p>Checked against indexed text only. This does not verify the claims.</p>
+      ${review.notes.length ? `<ul class="turn-notes">${review.notes.map(item => `<li>${escape(item.text)}</li>`).join('')}</ul>${button(`Ask ${agent || 'the agent'} to review this`, 'correct', { data: { id } })}` : ''}</details>`;
+  }
+
+  // Only host-recorded numbers and static labels are shown here. Never render a serialized request.
+  function contextReceipt(run, evidence = false) {
+    const entries = run.usage?.contextRequests;
+    if (!Array.isArray(entries) || !entries.length)
+      return run.agentManaged ? `<details class="run-review"><summary>Context</summary><p>${escape(run.agent)} manages its own requests. Moesis cannot verify the full body, cache use or charges.</p></details>` : '';
+    const measured = value => Number.isSafeInteger(value) && value >= 0;
+    const amount = value => measured(value) ? number(value) : 'unknown';
+    const rows = entries.map((item, index) => {
+      const state = { responded: 'Response received', unknown: 'Delivery unknown', 'not sent': 'Not sent', refused: 'Request refused' }[item.state] || 'Delivery unknown';
+      const reason = item.excluded || item.duplicates ? [
+        item.duplicates && plural(item.duplicates, 'duplicate project block'),
+        item.excluded && plural(item.excluded, 'reviewed range') + ' omitted',
+        item.reason === 'estimated lower input cost' ? 'lower estimated input cost' : 'smaller body'
+      ].filter(Boolean).join(' · ') : item.reason;
+      const usage = [['Input', item.inputTokens], ['Cache read', item.cachedTokens], ['Cache write', item.cacheWriteTokens], ['Output', item.outputTokens]]
+        .filter(([, value]) => measured(value)).map(([label, value]) => label + ' ' + amount(value)).join(' · ');
+      return `<p><strong>${index + 1} · ${state}</strong><br>Original ${amount(item.originalBytes)} B · Prepared ${amount(item.bodyBytes)} B<br>${escape(reason)}${usage ? '<br>Reported tokens · ' + usage : ''}${item.usageConflict ? '<br>Inconsistent cache counts' : ''}</p>`;
+    });
+    return `<details class="run-review context-receipt" data-key="context-${escape(run.id)}"><summary>Context</summary>${evidence ? '<strong>' + escape(run.agent) + ' · Latest message</strong>' : ''}${rows.join('')}<p class="muted">Only responses confirm delivery. Missing usage is unknown. A smaller request does not establish cost savings.</p>${button('Context in requests', 'palette', { data: { id: 'contextGuide' } })}</details>`;
   }
 
   function runView(run, savedAnswers, forgetting) {
     const ended = outcomes[run.outcome];
     const usage = usageText(run.usage);
-    return `<section class="run" data-run="${escape(run.id)}" aria-label="Answer of ${escape(run.agent)}">
-      <div class="run-head"><strong>${escape(run.agent)}</strong><span class="muted">${[run.model, time(run.finishedUtc), run.elapsedMs === undefined ? '' : duration(run.elapsedMs)].filter(Boolean).map(escape).join(' · ')}</span>${ended ? `<span class="status ${['failed', 'refused'].includes(run.outcome) ? 'failed' : 'stale'}">${ended}</span>` : ''}</div>
-      ${run.references?.length ? `<p class="muted">Sent along: ${along(run.references, source)}</p>` : ''}
-      ${run.steps.length ? `<details class="run-steps" data-key="steps-${escape(run.id)}"><summary>${plural(run.steps.length, 'step')}${workText(run.work) ? `: ${escape(workText(run.work))}` : ''}</summary><ul class="steps">${run.steps.map(stepRow).join('')}</ul></details>` : ''}${useLine(run.use)}
-      ${run.answer ? answerText(run.answer, savedAnswers, run) : run.outcome === 'completed' ? '<p class="muted">The agent ended without a text, or its text was deleted here.</p>' : ''}
+    const readable = readableText(run);
+    const { history, tail } = updates(run.steps, readable, run.dialogue);
+    return `<section class="run" data-k="run-${escape(run.id)}" data-run="${escape(run.id)}" aria-label="Answer of ${escape(run.agent)}">
+      <div class="run-head"><strong>${escape(run.agent)}</strong><span class="muted">${[run.model, time(run.finishedUtc), run.elapsedMs === undefined ? '' : duration(run.elapsedMs)].filter(Boolean).map(escape).join(' · ')}</span>${ended ? `<span class="status ${run.outcome === 'completed' ? 'passed' : ['failed', 'refused'].includes(run.outcome) ? 'failed' : 'stale'}">${ended}</span>` : ''}</div>
+      ${receipt(run)}
+      ${run.activity?.summary ? `<div data-k="summary"><strong>${escape(run.activity.summary.source)} · Summary</strong>${prose(run.activity.summary.text)}</div>` : ''}
+      ${readable !== (run.answer?.text ?? '') ? '<p class="muted">Paragraph breaks estimated from the recorded phases. Copy preserves the original.</p>' : ''}
+      ${run.references?.length ? `<p class="muted">Attachments recorded · ${along(run.references, source)}</p>` : ''}
+      ${run.steps.length ? `<p class="muted">${plural(run.steps.length, 'step')}${workText(run.work) ? ' · ' + escape(workText(run.work)) : ''}</p>` : ''}${history.join('')}${useLine(run.use, run.agent)}
+      ${history.length && tail.trim() ? continuation : ''}
+      ${run.answer ? answerText({ ...run.answer, text: tail }, savedAnswers, run) : run.outcome === 'completed' ? '<p class="muted">No answer text is saved here.</p>' : ''}
       ${forgetting === run.id ? `<div class="approval" role="group" aria-label="Delete this answer"><span>Delete the text of this answer from this computer? What changed and how it ended stays on record. The agent keeps its own history.</span><div class="actions">${act('Delete the text', 'forget', run.id, { primary: true })}${button('Keep it', 'forget-cancel')}</div></div>` : ''}
       ${run.answer?.cut ? '<p class="muted">The end of this answer is not kept here. Open the agent itself to read it.</p>' : ''}
-      ${run.advice ? `<p role="status">${escape(run.advice)}</p>` : ''}${run.detail ? `<div data-part class="code-block"><p class="run-detail" data-copied>${escape(run.detail)}</p>${copyPart('Copy this')}</div>` : ''}
-      ${changedList(run)}${reviewed(run)}${usage ? `<p class="run-usage muted">${escape(usage)}</p>` : ''}</section>`;
+      ${run.summary ? `<div role="status"><strong>Moesis · Partial result</strong><p>${escape(run.summary)}</p></div>` : ''}
+      ${!run.summary && run.advice ? `<p role="status">${escape(run.advice)}</p>` : ''}${!run.summary && run.detail ? `<div data-part class="code-block"><p class="run-detail" data-copied>${escape(run.detail)}</p>${copyPart('Copy this')}</div>` : ''}
+      ${run.outcome === 'refused' && /key|credential/i.test(run.detail ?? '') ? button('Check provider credentials', 'palette', { data: { id: 'providers' } }) : ''}
+      ${changedList(run)}${reviewed(run)}${contextReceipt(run)}${usage ? `<p class="run-usage muted">${escape(usage)}</p>` : ''}</section>`;
   }
 
   /** A request that an earlier version sent to a model by itself. It stays readable, and nothing repeats it. */
@@ -251,15 +469,35 @@ window.moesisTurn = function(tools) {
    * The messages that ended, oldest first. A message that no agent received says so and offers to send it, because nothing
    * is ever sent again by itself.
    */
+  function releaseView(release) {
+    const sources = release.facts.filter(item => item.origin).map(item => {
+      const label = [item.source, item.kind, item.environment, item.version, item.observedUtc].filter(Boolean).join(' · ');
+      return `<li>${escape(label)} ${source(item.origin.path, item.origin.line)}</li>`;
+    });
+    return `<section class="run release-result" role="status"><strong>Alphanso · Local findings</strong>
+      <p>${escape(release.comparison)}</p>
+      <p><strong>Next</strong> ${escape(release.next)}</p>
+      ${release.siteMissing ? '<button type="button" class="link" data-action="addWebsite">Add website folder to workspace…</button> <span class="muted">Open the website project to check its source.</span>' : ''}
+      ${sources.length ? `<ul class="plain">${sources.join('')}</ul>` : ''}
+      <small class="muted">Saved files and recordings cannot confirm a live deployment.</small></section>`;
+  }
+
+  function evidenceView(insight) {
+    if (!insight?.sources.length)
+      return '';
+    const links = insight.sources.map(item => `<li>${source(item.path, item.line)} · ${escape(item.reason)}</li>`);
+    return `<details class="alphanso"><summary><strong>Alphanso</strong> · ${escape(insight.local || insight.sources[0].reason + ' in ' + insight.sources[0].path)}</summary><p>${escape(insight.scope)} · Source matches only</p><ul>${links.join('')}</ul></details>`;
+  }
+
   function messages({ forgetting, live, messages: all, result, savedAnswers, to }) {
     return all.map((message, position) => {
       const last = position === all.length - 1;
       const under = live?.investigation === message.id;
       const unsent = last && !under && !message.runs.length;
-      return `<section class="message" data-message="${escape(message.id)}"><div class="asked" data-part><div class="run-head"><strong>You</strong><time class="muted" datetime="${escape(message.observedUtc)}">${escape(time(message.observedUtc))}</time></div><p data-copied>${escape(message.question)}</p>${copyPart('Copy this message')}</div>
-        ${message.earlier.map(earlierRequest).join('')}${message.runs.map(run => runView(run, savedAnswers, forgetting)).join('')}
+      return `<section class="message" data-k="message-${escape(message.id)}" data-message="${escape(message.id)}"><div class="asked" data-part><div class="run-head"><strong>You</strong><time class="muted" datetime="${escape(message.observedUtc)}">${escape(time(message.observedUtc))}</time></div><p data-copied>${escape(message.question)}</p>${copyPart('Copy this message')}</div>
+        ${message.release ? releaseView(message.release) : evidenceView(message.insight)}${message.earlier.map(earlierRequest).join('')}${message.runs.map(run => runView(run, savedAnswers, forgetting)).join('')}
         ${unsent ? `<div class="run"><p class="muted">No agent received this message.</p><div class="actions">${act(to ? `Send it to ${to}` : 'Send it', 'again', message.id, { disabled: !to })}</div></div>` : ''}
-        ${last && !under && result ? `<div class="told">${result}</div>` : ''}</section>`;
+        ${last && !under && !message.release && result ? `<div class="told">${result}</div>` : ''}</section>`;
     }).join('');
   }
 
@@ -270,27 +508,39 @@ window.moesisTurn = function(tools) {
   /** One line that says what happens now, from what the agent reported. */
   function nowText(live) {
     const agent = live.agent ?? 'your agent';
-    const current = [...live.steps].reverse().find(step => step.state === 'running' || step.state === 'pending');
-    return live.state === 'starting' ? `Starting ${agent}` : live.state === 'asking' ? `${agent} waits for you` : current ? current.title : live.answer && !live.thinking ? `${agent} is writing` : `${agent} is working`;
+    return live.now ?? (live.state === 'asking' ? 'Moesis is waiting for your decision' : agent + ' is working');
   }
 
-  function liveView(live, { answer = '' } = {}) {
+  function liveView(live, { answer = '', dismissed } = {}) {
     const { open, text } = live.note ?? {};
     const [label, action] = noteActions[open] ?? [];
-    const shown = live.steps.slice(-8);
-    const hidden = live.steps.length - shown.length;
+    const { history, tail } = updates(live.steps, live.answer ?? '', live.dialogue);
+    const phase = live.activity?.phases?.at(-1);
+    const since = Date.parse(live.began) + phase?.ms;
+    const clock = live.health ? `<span>This phase <time data-elapsed="${Math.max(0, live.health.elapsedMs - (phase?.ms ?? 0))}">${duration(Math.max(0, live.health.elapsedMs - (phase?.ms ?? 0)))}</time></span>` : Number.isFinite(since) ? `<span>This phase <time data-began="${new Date(since).toISOString()}"></time></span>` : '';
+    const health = live.health;
+    // A notice that was put away stays away until what it says changes.
+    const adviceKey = health?.advice ? (health.advice.operation ?? '') + ' ' + health.advice.text.replace(/\d+/g, '#') : '';
+    const advisory = adviceKey && dismissed !== adviceKey ? health.advice : undefined;
+    const working = live.steps.findLast?.(item => item.state === 'running' || item.state === 'pending')?.operation ?? live.steps.at(-1)?.operation;
+    const stop = live.unsupportedStop ? '<span class="muted">Stop in the original session.</span>' : live.stoppable ? `<button type="button" class="secondary" data-action="question" data-step="stop" data-ticket="${escape(live.stopTicket ?? live.ticket)}" aria-label="Stop ${escape(live.agent || 'current')} run" title="${live.inputWindow === 'direct' ? 'Stop local reception. Remote cancellation and charges may continue.' : 'Stop this run in its own agent session.'}">Stop</button>` : '';
     const agent = live.agent ? `<strong>${escape(live.agent)}</strong>` : '';
     const context = live.usage?.contextTokens !== undefined && live.usage.contextLimit ? `<span class="muted">${Math.round(live.usage.contextTokens / live.usage.contextLimit * 100)}% of its context in use</span>` : '';
-    return `<section class="run live" data-state="${escape(live.state)}" aria-label="Message on its way" aria-busy="${!stopped(live)}">
+    return `<section class="run live" data-k="run-${escape(live.recordId ?? live.investigation)}" data-state="${escape(live.state)}" aria-label="Message on its way" aria-busy="${!stopped(live)}">
       ${agent || context ? `<div class="run-head">${agent}${context}</div>` : ''}
-      ${live.references.length && !stopped(live) ? `<p class="muted">Sent along: ${along(live.references, escape)}</p>` : ''}
+      ${live.references.length && !stopped(live) ? `<p class="muted">Attached · ${along(live.references, escape)}</p>` : ''}
       ${guideView(live)}
       ${live.notices.map(item => `<p class="muted">${escape(item)}</p>`).join('')}${planList(live.plan)}
-      ${live.steps.length ? `<ul class="steps">${hidden > 0 ? `<li class="step"><span class="step-sign" aria-hidden="true">•</span><span class="step-words muted">${plural(hidden, 'earlier step')}</span></li>` : ''}${shown.map(stepRow).join('')}</ul>` : ''}
-      ${live.answer ? `<article class="answer-body" data-part>${prose(live.answer)}<div class="answer-tools"><div>${tool('copy', 'Copy what is written so far', 'copy-part', ' data-live="true"')}</div></div></article>` : ''}
-      ${stopped(live) ? `<p role="status">${escape(live.state === 'local' ? 'Local only is chosen, so no agent received this message. This is what Alphanso found on this computer.' : text ?? 'The message did not arrive.')}</p>
+      ${health?.summary ? `<div data-k="summary"><strong>${escape(health.summary.source)} · Summary</strong>${prose(health.summary.text)}</div>` : ''}
+      ${history.join('')}
+      ${history.length && tail.trim() ? continuation : ''}
+      ${live.answer ? `<article class="answer-body" data-part>${tail.trim() ? prose(tail) : ''}<div class="answer-tools"><div>${tool('copy', 'Copy what is written so far', 'copy-part', ' data-live="true"')}</div></div></article>` : ''}
+      ${stopped(live) ? `<p role="status">${escape(live.state === 'local' ? text ?? 'Local only is chosen, so no agent received this message. This is what Alphanso found on this computer.' : text ?? 'The message did not arrive.')}</p>
         ${live.state === 'local' ? answer : ''}<div class="actions">${live.state === 'local' ? button('Choose who answers', 'choose', { primary: true }) : ''}${label ? button(label, action, { primary: true, data: action === 'palette' ? { id: open } : {} }) : ''}${act(live.state === 'local' ? 'Send it to the chosen agent' : 'Send it again', 'again', live.ticket)}</div>`
-        : `<div class="now"><span class="now-mark" aria-hidden="true"></span><span class="now-text">${escape(nowText(live))}</span><time class="muted" data-began="${escape(live.began)}"></time>${act('Stop', 'stop', live.ticket)}</div>`}</section>`;
+        : `<div class="now" data-k="now"><span class="now-mark" aria-hidden="true"></span><div class="now-status" data-action="run-top" title="Go to the start of this run"><span class="now-text">${escape(nowText(live))}</span>
+          ${advisory ? `<div class="run-advice" data-k="advice"><span><strong>Alphanso</strong> · ${escape(advisory.text)}</span> ${advisory.operation ? button('Review earlier result', 'prior-result', { data: { id: advisory.operation } }) + button('Dismiss', 'dismiss-advice', { data: { id: adviceKey } }) : working ? button('Review activity', 'prior-result', { data: { id: working } }) : ''}</div>` : ''}
+          ${health?.unconfirmed ? `<div class="run-advice" data-k="unconfirmed"><span><strong>Alphanso</strong> · It may still be running. Check the agent itself before you send anything again.</span> ${button('Open the agent in a terminal', 'agent-terminal')}</div>` : ''}
+          <div class="now-clocks muted">${clock}<span>Total ${live.health ? `<time data-elapsed="${live.health.elapsedMs}">${duration(live.health.elapsedMs)}</time>` : `<time data-began="${escape(live.began)}"></time>`}</span>${live.steps.length ? `<span>${plural(live.steps.length, 'step')}</span>` : ''}</div></div>${stop}</div>`}</section>`;
   }
 
   // ---------- What the agent asks ----------
@@ -299,14 +549,18 @@ window.moesisTurn = function(tools) {
     const asked = live?.state === 'asking' ? live.request : undefined;
     if (!asked)
       return '';
+    if (asked.kind === 'question' && (!asked.questions?.length || asked.questions.some(item => !item.text && !item.title)))
+      return `<section class="request" data-ticket="${escape(live.ticket)}">The question is incomplete. Review it in the original session.${button('Cancel', 'reply')}</section>`;
     const choice = item => `<button type="button" class="${item.effect === 'allow' ? 'primary' : 'secondary'}" data-action="reply" data-choice="${escape(item.id)}">${escape(item.label)}</button>`;
-    const answers = asked.questions.map((item, at) => `<fieldset data-question="${escape(item.id)}"><legend>${escape(item.title || item.text)}</legend>${item.title && item.text !== item.title ? `<p class="muted">${escape(item.text)}</p>` : ''}
-      ${item.options.map((option, position) => `<label class="reply-option"><input type="radio" name="reply-${at}" value="${escape(option.label)}"${position || item.free ? '' : ' checked'}><span>${escape(option.label)}${option.detail ? `<span class="muted">${escape(option.detail)}</span>` : ''}</span></label>`).join('')}
+    const answerOnly = asked.questions.length && !asked.choices.length;
+    const answers = asked.questions.map((item, at) => `<fieldset data-question="${escape(item.id)}"><legend>${item.title && item.text && item.title !== item.text ? `<span class="question-topic muted">${escape(item.title)}</span>` : ''}${escape(item.text || item.title)}</legend>
+      ${item.multiple ? '<span class="muted">Select one or more options or write your own answer.</span>' : ''}
+      ${item.options.map((option, position) => `<label class="reply-option"><input type="${item.multiple ? 'checkbox' : 'radio'}" name="reply-${at}" value="${escape(option.label)}"><span>${escape(option.label)}${option.detail ? `<span class="muted">${escape(option.detail)}</span>` : ''}</span></label>`).join('')}
       ${item.free || !item.options.length ? `<input type="${item.secret ? 'password' : 'text'}" class="reply-text" maxlength="4000" autocomplete="off" aria-label="${escape(item.options.length ? 'Another answer' : item.title || item.text)}" placeholder="${item.options.length ? 'Another answer' : 'Your answer'}">` : ''}</fieldset>`).join('');
     return `<section class="request" role="group" aria-label="${escape(live.agent ?? 'Your agent')} asks" data-ticket="${escape(live.ticket)}" tabindex="-1">
-      <div class="run-head"><strong>${escape(live.agent ?? 'Your agent')} asks</strong></div><p>${escape(asked.title)}</p>
-      ${asked.detail ? `<pre tabindex="0" aria-label="Details">${escape(asked.detail)}</pre>` : ''}${asked.paths.length ? `<p class="muted">${asked.paths.slice(0, 12).map(pathLink).join(', ')}${asked.paths.length > 12 ? ` and ${asked.paths.length - 12} more` : ''}</p>` : ''}${answers}
-      <div class="actions">${asked.choices.map(choice).join('')}${asked.questions.length ? '<button type="button" class="primary" data-action="reply" data-answers="true">Answer</button>' : ''}${asked.choices.some(item => item.effect === 'deny') ? '' : '<button type="button" class="link" data-action="reply">Dismiss</button>'}</div></section>`;
+      <div class="run-head"><strong>${escape(live.agent ?? 'Your agent')} asks</strong>${answerOnly ? '<span data-position></span><button type="button" class="link" data-action="focus-question">Focus</button>' : ''}</div>${answerOnly ? '' : `<p>${escape(asked.title)}</p>`}
+      ${asked.detail ? `<pre tabindex="0" aria-label="Details">${escape(asked.detail)}</pre>` : ''}${asked.paths.length ? `<p class="muted">${asked.paths.slice(0, 12).map(pathLink).join(', ')}${asked.paths.length > 12 ? ` and ${asked.paths.length - 12} more` : ''}</p>` : ''}${answerOnly ? `<div class="question-fields">${answers}</div>` : answers}
+      <div class="actions">${answerOnly && asked.questions.length > 1 ? button('Back', 'prev-question') + button('Next', 'next-question') : ''}${asked.choices.map(choice).join('')}${answerOnly ? `<button type="button" class="primary" data-action="reply" data-answers="true" disabled>Answer ${escape(live.agent ?? '')}</button>` : ''}${asked.choices.some(item => item.effect === 'deny') ? '' : '<button type="button" class="link" data-action="reply">Cancel</button>'}</div></section>`;
   }
 
   /** Saved answers of this objective that the conversation does not show already. */
@@ -329,5 +583,5 @@ window.moesisTurn = function(tools) {
       : `<span class="muted">No handoff yet</span>${open('Create handoff', 'create')}${open('All reports', 'list')}`}</p>`;
   }
 
-  return { answer: answerText, button, copied, duration, handoff, live: liveView, messages, nowText, request, saved, toolbar, work: workText };
+  return { answer: answerText, button, contextReceipt, copied, duration, handoff, live: liveView, messages, nowText, request, saved, toolbar, work: workText };
 };

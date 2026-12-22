@@ -8,17 +8,16 @@ Use Node.js 24.16 or later and pnpm 11.24.0. From a clean checkout run each comm
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm build
 pnpm test
-node --test apps/vscode/scripts/test-composer-*.mjs
 node scripts/check-public-repository.mjs
 ~~~
 
-To compile Alphanso alone after installation, run `pnpm --filter @moesis/alphanso run build`. It emits JavaScript and declarations in `packages/alphanso/dist`. The full build compiles the shared packages and the VS Code host, then copies the UI, brand assets, Three.js, D3 and notices. The extension entry point is `apps/vscode/out/extension.js`.
+To compile Alphanso alone after installation, run `pnpm --filter @moesis/alphanso run build`. It emits JavaScript and declarations in `packages/alphanso/dist`. The full build compiles the shared packages and the VS Code host, then copies the UI, brand assets, Three.js, D3, sax and their notices. The extension entry point is `apps/vscode/out/extension.js`.
 
 ## Scope
 
-This checkout is based on **26.1219.3**. It does not reproduce the [26.1222.2 Marketplace release](../CHANGELOG.md#2612222-december-22-2026-marketplace-only). For example, the source build still asks you to sign in and choose a Free project. See the [source edition guide](../apps/vscode/README.md#your-free-project) for that workflow.
+This checkout is based on [26.1222.2](../CHANGELOG.md#2612222-december-22-2026). Free local work needs a trusted folder, not a Moesis account. Use your own agent or provider. See the [source edition guide](../apps/vscode/README.md#your-free-project).
 
-For a later source update, look for `release-sync/current.json`. If present, it identifies the Marketplace package by version, byte count and SHA-256. It covers only the reviewed subset, not a byte-for-byte rebuild. The extension manifest can remain at the baseline version.
+The build compiles the mention parser before generating its browser script and combines Alphanso Visual with the picture inspector. The document readers require sax. The test command checks both composers, the generated browser scripts, the vendor notices and the offline client workflows. Use a clean checkout so old build output cannot mask a missing input.
 
 **Use an empty, isolated profile and a new workspace copy.** Do not open a store used by another build. This edition omits earlier migration support, the legacy continuation format, its CLI and the continuation controls. The diagnostic label differs, so historical results may be unavailable. The offline guide uses text instead of screenshots in three walkthrough steps.
 

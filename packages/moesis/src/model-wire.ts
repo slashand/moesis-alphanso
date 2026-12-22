@@ -37,7 +37,9 @@ export type ModelCall = Readonly<{
 export type ModelTurn =
   | Readonly<{
     role: 'user';
-    text: string
+    text: string;
+    /** Pictures of this message, as PNG in base64. They are in the request only, never in the kept conversation. */
+    pictures?: readonly string[]
   }>
   | Readonly<{
     role: 'assistant';
@@ -68,7 +70,8 @@ export type ModelRequest = Readonly<{
 export type ModelUsage = {
   inputTokens?: number;
   outputTokens?: number;
-  cachedTokens?: number
+  cachedTokens?: number;
+  cacheWriteTokens?: number
 };
 
 export type ModelReply = {
@@ -95,7 +98,10 @@ export class ModelFailure extends Error {
 export type ModelReader = {
   /** The request is on its way. Called once. */
   sent(): void;
+  /** An HTTP success response arrived. This says nothing about comprehension. */
+  acknowledged?(): void;
   text(fragment: string): void;
+  signal?(kind: 'preparing' | 'heartbeat' | 'summary', summary?: string): void;
   thought(fragment: string): void
 };
 
@@ -181,11 +187,15 @@ type Style = {
 
 const incomplete = () => new ModelFailure('unknown', 'The provider stopped before the answer was complete. The message is not sent again by itself.');
 
+/** A picture of a message as the address that the OpenAI styles take. */
+const pictureUrl = (data: string): string => `data:image/png;base64,${data}`;
+
 // ---------- Chat Completions ----------
 const chat: Style = {
   body: ({ model }, { maximumOutputTokens, reasoning, system, tools, turns }) => ({
     model, stream: true, stream_options: { include_usage: true }, ...(maximumOutputTokens ? { max_tokens: maximumOutputTokens } : {}), ...(reasoning ? { reasoning_effort: reasoning } : {}),
-    messages: [...(system ? [{ role: 'system', content: system }] : []), ...turns.flatMap((turn): object[] => turn.role === 'user' ? [{ role: 'user', content: turn.text }]
+    messages: [...(system ? [{ role: 'system', content: system }] : []), ...turns.flatMap((turn): object[] => turn.role === 'user'
+      ? [{ role: 'user', content: turn.pictures?.length ? [{ type: 'text', text: turn.text }, ...turn.pictures.map(data => ({ type: 'image_url', image_url: { url: pictureUrl(data) } }))] : turn.text }]
       : turn.role === 'tool' ? turn.results.map(result => ({ role: 'tool', tool_call_id: result.id, content: result.text }))
         : [{
           role: 'assistant', content: turn.text || (turn.calls.length ? null : ''),
@@ -216,6 +226,7 @@ const chat: Style = {
           reader.text(text(delta.content));
         }
         for (const [position, value] of list(delta.tool_calls).entries()) {
+          reader.signal?.('preparing');
           const part = object(value);
           const call = calls[count(part.index) ?? position] ??= { id: '', name: '', written: '' };
           const { arguments: written, name } = object(part.function);
@@ -242,7 +253,8 @@ const responses: Style = {
   body: ({ model }, { maximumOutputTokens, reasoning, system, tools, turns }) => ({
     model, stream: true, store: false, ...(system ? { instructions: system } : {}), ...(maximumOutputTokens ? { max_output_tokens: maximumOutputTokens } : {}),
     ...(reasoning ? { reasoning: { effort: reasoning }, include: ['reasoning.encrypted_content'] } : {}),
-    input: turns.flatMap((turn): unknown[] => turn.role === 'user' ? [{ role: 'user', content: turn.text }]
+    input: turns.flatMap((turn): unknown[] => turn.role === 'user'
+      ? [{ role: 'user', content: turn.pictures?.length ? [{ type: 'input_text', text: turn.text }, ...turn.pictures.map(data => ({ type: 'input_image', image_url: pictureUrl(data) }))] : turn.text }]
       : turn.role === 'tool' ? turn.results.map(result => ({ type: 'function_call_output', call_id: result.id, output: result.text }))
         : turn.raw ? list(turn.raw) : [...(turn.text ? [{ role: 'assistant', content: turn.text }] : []),
         ...turn.calls.map(call => ({ type: 'function_call', call_id: call.id, name: call.name, arguments: argumentsText(call.input) }))]),
@@ -258,7 +270,11 @@ const responses: Style = {
           reply.text += text(event.delta);
           reader.text(text(event.delta));
         } else if (type === 'response.reasoning_summary_text.delta')
-          reader.thought(text(event.delta));
+          reader.signal?.('summary', text(event.delta));
+        else if (type === 'response.function_call_arguments.delta' || type === 'response.output_item.added' && object(event.item).type === 'function_call')
+          reader.signal?.('preparing');
+        else if (type === 'response.reasoning_text.delta')
+          reader.thought('');
         else if (type === 'response.completed' || type === 'response.incomplete' || type === 'response.failed')
           final = object(event.response);
         else if (!type && event.object === 'response')
@@ -298,7 +314,7 @@ const messages: Style = {
     messages: turns.map((turn, position) => {
       // The conversation so far is marked once, so the provider may reuse it for the next request of the same message.
       const last = position === turns.length - 1 ? cached : {};
-      return turn.role === 'user' ? { role: 'user', content: [{ type: 'text', text: turn.text, ...last }] }
+      return turn.role === 'user' ? { role: 'user', content: [...(turn.pictures ?? []).map(data => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } })), { type: 'text', text: turn.text, ...last }] }
         : turn.role === 'tool' ? {
           role: 'user', content: turn.results.map((result, at) => ({ type: 'tool_result', tool_use_id: result.id, content: result.text, ...(result.failed ? { is_error: true } : {}), ...(at === turn.results.length - 1 ? last : {}) }))
         } : { role: 'assistant', content: turn.raw ?? [...(turn.text ? [{ type: 'text', text: turn.text }] : []), ...turn.calls.map(call => ({ type: 'tool_use', id: call.id, name: call.name, input: argumentsObject(call.input) }))] };
@@ -314,9 +330,10 @@ const messages: Style = {
     const used = (value: unknown) => {
       const usage = object(value);
       const fresh = count(usage.input_tokens);
+      reply.usage.cacheWriteTokens = count(usage.cache_creation_input_tokens) ?? reply.usage.cacheWriteTokens;
       if (fresh !== undefined) {
         reply.usage.cachedTokens = count(usage.cache_read_input_tokens) ?? reply.usage.cachedTokens;
-        reply.usage.inputTokens = fresh + (count(usage.cache_read_input_tokens) ?? 0) + (count(usage.cache_creation_input_tokens) ?? 0);
+        reply.usage.inputTokens = fresh + (reply.usage.cachedTokens ?? 0) + (reply.usage.cacheWriteTokens ?? 0);
       }
       reply.usage.outputTokens = count(usage.output_tokens) ?? reply.usage.outputTokens;
     };
@@ -326,11 +343,16 @@ const messages: Style = {
         const delta = object(event.delta);
         const block = blocks[position];
         switch (event.type) {
+          case 'ping':
+            reader.signal?.('heartbeat');
+            break;
           case 'message_start':
             reply.model = text(object(event.message).model) || undefined;
             used(object(event.message).usage);
             break;
           case 'content_block_start':
+            if (object(event.content_block).type === 'tool_use')
+              reader.signal?.('preparing');
             blocks[position] = { ...object(event.content_block) };
             written[position] = '';
             break;
@@ -346,8 +368,10 @@ const messages: Style = {
               reader.thought(text(delta.thinking));
             } else if (delta.type === 'signature_delta')
               block.signature = text(block.signature) + text(delta.signature);
-            else if (delta.type === 'input_json_delta')
+            else if (delta.type === 'input_json_delta') {
+              reader.signal?.('preparing');
               written[position] += text(delta.partial_json);
+            }
             break;
           case 'message_delta':
             reason = text(delta.stop_reason) || reason;
@@ -386,7 +410,7 @@ const geminiSchema = (value: unknown): unknown => Array.isArray(value) ? value.m
 const gemini: Style = {
   body: (_, { maximumOutputTokens, system, tools, turns }) => ({
     ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-    contents: turns.map(turn => turn.role === 'user' ? { role: 'user', parts: [{ text: turn.text }] }
+    contents: turns.map(turn => turn.role === 'user' ? { role: 'user', parts: [{ text: turn.text }, ...(turn.pictures ?? []).map(data => ({ inlineData: { mimeType: 'image/png', data } }))] }
       : turn.role === 'tool' ? { role: 'user', parts: turn.results.map(result => ({ functionResponse: { name: result.name, response: result.failed ? { error: result.text } : { result: result.text } } })) }
         : { role: 'model', parts: turn.raw ?? [...(turn.text ? [{ text: turn.text }] : []), ...turn.calls.map(call => ({ functionCall: { name: call.name, args: argumentsObject(call.input) } }))] }),
     ...(maximumOutputTokens ? { generationConfig: { maxOutputTokens: maximumOutputTokens } } : {}),
@@ -413,6 +437,7 @@ const gemini: Style = {
           else
             parts.push({ ...part });
           if (part.functionCall) {
+            reader.signal?.('preparing');
             const { args, name } = object(part.functionCall);
             reply.calls.push({ id: `call-${randomUUID()}`, name: text(name), input: args ?? {} });
           } else if (part.thought)
@@ -439,7 +464,7 @@ const gemini: Style = {
 const ollama: Style = {
   body: ({ model }, { maximumOutputTokens, system, tools, turns }) => ({
     model, stream: true, ...(maximumOutputTokens ? { options: { num_predict: maximumOutputTokens } } : {}),
-    messages: [...(system ? [{ role: 'system', content: system }] : []), ...turns.flatMap((turn): object[] => turn.role === 'user' ? [{ role: 'user', content: turn.text }]
+    messages: [...(system ? [{ role: 'system', content: system }] : []), ...turns.flatMap((turn): object[] => turn.role === 'user' ? [{ role: 'user', content: turn.text, ...(turn.pictures?.length ? { images: turn.pictures } : {}) }]
       : turn.role === 'tool' ? turn.results.map(result => ({ role: 'tool', tool_name: result.name, content: result.text }))
         : [{ role: 'assistant', content: turn.text, ...(turn.calls.length ? { tool_calls: turn.calls.map(call => ({ function: { name: call.name, arguments: argumentsObject(call.input) } })) } : {}) }])],
     ...(tools.length ? { tools: tools.map(({ description, name, parameters }) => ({ type: 'function', function: { name, description, parameters } })) } : {})
@@ -459,6 +484,7 @@ const ollama: Style = {
           reader.text(text(message.content));
         }
         for (const value of list(message.tool_calls)) {
+          reader.signal?.('preparing');
           const { arguments: input, name } = object(object(value).function);
           reply.calls.push({ id: `call-${randomUUID()}`, name: text(name), input: typeof input === 'string' ? parsed(input) : input ?? {} });
         }
@@ -566,11 +592,16 @@ async function read(response: Response, decoder: Decoder, alive: () => void): Pr
   deliver();
 }
 
+/** Serialize with the same encoder for both the authorized baseline and final transport body. */
+export function serializeModelRequest(access: ModelAccess, request: ModelRequest): string {
+  return JSON.stringify(styles[access.style].body(access, request));
+}
+
 /**
  * Sends one request, once, to the address of the access and nowhere else, and reads the answer as it arrives. A redirect
  * is refused, because the key belongs to this address. `silenceMs` is how long the provider may say nothing.
  */
-export async function askModel(access: ModelAccess, request: ModelRequest, reader: ModelReader, signal: AbortSignal, silenceMs: number, transport: Transport = fetch): Promise<ModelReply> {
+export async function askModel(access: ModelAccess, request: ModelRequest, reader: ModelReader, signal: AbortSignal, silenceMs: number, transport: Transport = fetch, prepared?: { take(): string }): Promise<ModelReply> {
   const address = modelAddress(access, 'answer')!;
   const style = styles[access.style];
   const silence = new AbortController();
@@ -585,7 +616,7 @@ export async function askModel(access: ModelAccess, request: ModelRequest, reade
       throw new ModelFailure('not-sent', 'You stopped it.');
     const decoder = style.decoder(reader);
     const answering = transport(address, {
-      method: 'POST', redirect: 'error', body: JSON.stringify(style.body(access, request)), signal: AbortSignal.any([signal, silence.signal]),
+      method: 'POST', redirect: 'error', body: prepared ? prepared.take() : serializeModelRequest(access, request), signal: AbortSignal.any([signal, silence.signal]),
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', ...modelHeaders(access.style, access.key) }
     });
     sent = true;
@@ -594,6 +625,7 @@ export async function askModel(access: ModelAccess, request: ModelRequest, reade
     alive();
     if (!response.ok)
       throw await refusal(response, access, request.tools.length > 0);
+    reader.acknowledged?.();
     if (access.style !== 'ollama' && (response.headers.get('content-type') ?? '').includes('application/json'))
       decoder.accept(object(await response.json()));
     else

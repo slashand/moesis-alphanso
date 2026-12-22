@@ -18,7 +18,48 @@ export type AgentTurnChange = Readonly<{
   reported: boolean
 }>;
 
+/** Local metadata only. Old records have no delivery proof or lifecycle counts. */
+export type ContextDelivery = Readonly<{
+  /** Public text was observed. Context use remains unknown. */
+  responded?: boolean;
+  state: 'acknowledged' | 'attached' | 'delegated' | 'dispatched' | 'empty' | 'error' | 'failed' | 'local' | 'off' | 'omitted' | 'preparing' | 'prepared' | 'reused' | 'unavailable' | 'unknown';
+  preference?: 'default' | 'off' | 'on'
+}>;
+
+/** One observed phase, offset from the start of this attempt. No command or source content. */
+export type TurnPhase = Readonly<{
+  ms: number;
+  phase: 'approval' | 'awaiting' | 'dispatch' | 'execute' | 'fetch' | 'finishing' | 'other' | 'preparing' | 'read' | 'search' | 'streaming' | 'thinking' | 'working'
+}>;
+
+/** Bounded per-attempt lifecycle counters and replay. */
+export type TurnActivity = Readonly<{
+  /** Optional designated public summary. Private reasoning is never saved. */
+  summary?: { source: string; text: string };
+  firstResultMs?: number;
+  attempts?: number;
+  exchanges?: number;
+  offered?: readonly string[];
+  phases: readonly TurnPhase[];
+  truncated?: true
+}>;
+
+/** Public, bounded operation receipt. Older status-only steps have no result channels. */
 export type AgentTurnStep = Readonly<{
+  operation?: string;
+  command?: string;
+  output?: string;
+  error?: string;
+  summary?: string;
+  diff?: string;
+  limitation?: 'empty' | 'truncated' | 'withheld';
+  /** UTF-16 position in the answer when this step was first reported. Older records have no text positions. */
+  answerOffset?: number;
+  /** Stable protocol name, absent for older or opaque agents. */
+  tool?: string;
+  reused?: true;
+  offsetMs?: number;
+  exitCode?: number;
   kind: string;
   state: string;
   title: string;
@@ -32,6 +73,10 @@ export type AgentTurnStep = Readonly<{
  * and the agent's own conversation, so the conversation can go on. It holds no key, no account and no setting of the agent.
  */
 export type AgentTurn = Readonly<{
+  /** Visible non-secret question pairs. Removed together with the saved answer. */
+  dialogue?: readonly { text: string; answer: string; afterStep: number }[];
+  activity?: TurnActivity;
+  delivery?: ContextDelivery;
   /** Optional local account boundary for activity. Older records have no verified scope. */
   activityScope?: string;
   /** A coordinated plan step retains its separate sharing boundary after reload. */
@@ -45,6 +90,7 @@ export type AgentTurn = Readonly<{
   agent: Readonly<{
     id: string;
     label: string;
+    mode?: string;
     version?: string
   }>;
   /** The agent's own identity of the conversation. */
@@ -81,6 +127,7 @@ export type AgentTurn = Readonly<{
   steps?: readonly AgentTurnStep[];
   /** Figures that the agent reported. A missing one stays missing. */
   usage?: Readonly<{
+    contextRequests?: readonly import('./request-context.js').ContextReceipt[];
     cachedTokens?: number;
     costUsd?: number;
     inputTokens?: number;
@@ -94,7 +141,7 @@ export type AgentTurn = Readonly<{
 }>;
 
 export type AgentTurnAttempt = Omit<AgentTurn, 'after' | 'answer' | 'changed' | 'detail' | 'elapsedMs' | 'finishedUtc' | 'format' | 'id' | 'interfaces' | 'model' | 'outcome' | 'owner' | 'steps' | 'usage' | 'version'>;
-export type AgentTurnEnd = Pick<AgentTurn, 'answer' | 'detail' | 'elapsedMs' | 'model' | 'steps' | 'usage'> & {
+export type AgentTurnEnd = Pick<AgentTurn, 'dialogue' | 'activity' | 'delivery' | 'answer' | 'detail' | 'elapsedMs' | 'model' | 'steps' | 'usage'> & {
   outcome: Exclude<AgentTurnOutcome, 'open'>
 };
 
@@ -154,7 +201,8 @@ export class AgentTurnStore {
   private settled(turn: AgentTurn): AgentTurn {
     const { host, instance, pid } = turn.owner;
     const running = host !== hostMark() || instance === processInstance || processAlive(pid);
-    return turn.outcome === 'open' && !running ? { ...turn, outcome: 'unknown' } : turn;
+    return turn.outcome === 'open' && !running ? { ...turn, outcome: 'unknown',
+      delivery: turn.delivery?.state === 'attached' || turn.delivery?.state === 'reused' ? { ...turn.delivery, state: 'unknown' } : turn.delivery } : turn;
   }
 
   /** Keeps the newest turns. One without a known end stays, because nothing else shows that it was handed over. */
@@ -191,7 +239,9 @@ export class AgentTurnStore {
   /** Takes the text of an answer off this computer. What the agent changed and how it ended stays on record. */
   public async forget(project: string, id: string): Promise<void> {
     if (idForm.test(id))
-      await this.update({ id, project }, ({ answer: _, ...rest }) => rest);
+      await this.update({ id, project }, ({ answer: _, dialogue: _dialogue, steps, activity, ...rest }) => ({
+        ...rest, activity: activity && { ...activity, summary: undefined }, steps: steps?.map(({ output: _body, command: _input, diff: _diff, summary: _summary, error: _error, ...step }) => step)
+      }));
   }
 
   /** Messages of one project, oldest first. A damaged or newer file is counted and left in place. */

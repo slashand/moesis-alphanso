@@ -21,6 +21,10 @@ export type SidebarObjective = {
 
 /** Everything the sidebar shows. Each value is a fact the host can state without waiting for a project read or the network. */
 export type SidebarModel = {
+  staging?: string;
+  suggestion?: { id: string; text: string };
+  tabMovesFocus?: boolean;
+  brief?: boolean;
   trusted: boolean;
   projects: readonly {
     identity: string;
@@ -61,11 +65,15 @@ export type SidebarModel = {
   }[];
   /** The coding agent for the next objective, and how many are on this computer. */
   engine?: {
+    agentId?: string;
     agents: number;
     available: boolean;
     local: boolean;
     permission: string;
-    profile: string
+    profile: string;
+    profileId: string;
+    /** The objective that a message from the sidebar continues, or empty for a new one. */
+    session: string
   };
   managed: {
     state: 'available' | 'unchecked' | 'unavailable';
@@ -106,7 +114,8 @@ export function sidebarShell(nonce: string, cspSource: string, assets: {
   iconScript: string;
   workScript: string;
   workStyle: string;
-  composerScript: string;
+  /** The shared message box and what it builds on, in the order in which they load. */
+  composerScripts: readonly string[];
   composerStyle: string;
   moesis: string;
   alphanso: string
@@ -119,6 +128,6 @@ export function sidebarShell(nonce: string, cspSource: string, assets: {
   <div class="boot" aria-hidden="true"><span></span><span></span><span></span></div></div>
   <script nonce="${nonce}" src="${escapeHtml(assets.iconScript)}"></script>
   <script nonce="${nonce}" src="${escapeHtml(assets.workScript)}"></script>
-  <script nonce="${nonce}" src="${escapeHtml(assets.composerScript)}"></script>
+  ${assets.composerScripts.map(script => `<script nonce="${nonce}" src="${escapeHtml(script)}"></script>`).join('\n  ')}
   <script nonce="${nonce}" src="${escapeHtml(assets.script)}"></script></body></html>`;
 }

@@ -47,9 +47,12 @@ window.moesisLive = function(page) {
 
   // ---------- Those who work ----------
   /** A conversation with its places up to the step that the replay shows. */
+  const countOf = run => run.timeline?.length || run.places.length;
   function runActor(run) {
     const playing = replay?.id === run.id;
-    const visited = playing ? run.places.slice(0, replay.at + 1) : run.places;
+    const point = playing && run.timeline?.[replay.at];
+    const visited = point ? run.places.filter(place => Date.parse(place.at) <= Date.parse(run.began) + point.ms)
+      : playing ? run.places.slice(0, replay.at + 1) : run.places;
     return { id: run.id, going: !run.ended, marks: visited.map((item, at) => ({ ...item, now: at === visited.length - 1 && (playing || !run.ended) })), playing, run, shade: shade(run.id) };
   }
 
@@ -99,10 +102,13 @@ window.moesisLive = function(page) {
   function runPart({ going, marks, playing, run }) {
     const last = marks.at(-1);
     const where = last ? `${kinds[last.kind] ?? 'works in'} ${fileName(last.path)}` : '';
-    const now = playing ? `Step ${replay.at + 1} of ${run.places.length}: ${where}` : going ? run.state === 'asking' ? 'Waits for your answer' : run.now ?? (where || 'Reads your message') : ends[run.state] ?? 'Ended';
-    return `<p class="live-task" title="${escape(run.objective)}">${escape(run.objective)}</p><p class="live-step">${escape(now)}</p>${planPart(run)}${work(run.work) ? `<p class="muted">${escape(work(run.work))}</p>` : ''}
+    const point = playing && run.timeline?.[replay.at];
+    const now = point ? duration(point.ms) + ' · ' + point.text : playing ? `Step ${replay.at + 1} of ${countOf(run)}: ${where}`
+      : going ? run.now ?? (where || 'Reads your message') : ends[run.state] ?? 'Ended';
+    const counters = run.activity?.exchanges === undefined ? '' : ' · ' + run.activity.exchanges + ' exchanges · ' + run.activity.attempts + ' HTTP attempts';
+    return `<p class="live-task" title="${escape(run.objective)}">${escape(run.objective)}</p><p class="live-step">${escape(now + counters)}${run.activity?.truncated ? ' · Earlier activity omitted' : ''}</p>${planPart(run)}${work(run.work) ? `<p class="muted">${escape(work(run.work))}</p>` : ''}
       <div class="actions">${going && !playing ? `<button type="button" class="link" data-action="follow" data-id="${escape(run.id)}" aria-pressed="${following === run.id}" title="The view moves along with this agent">${following === run.id ? 'Following' : 'Follow'}</button>` : ''}
-      ${run.places.length > 1 ? `<button type="button" class="link" data-live="replay" data-id="${escape(run.id)}">${playing ? 'End the replay' : 'Replay'}</button>` : ''}<button type="button" class="link" data-action="session" data-id="${escape(run.id)}">Open the conversation</button></div>`;
+      ${countOf(run) > 1 ? `<button type="button" class="link" data-live="replay" data-id="${escape(run.id)}">${playing ? 'End the replay' : 'Replay'}</button>` : ''}<button type="button" class="link" data-action="session" data-id="${escape(run.id)}">Open the conversation</button></div>`;
   }
 
   /** What stands at the end of the first line: the time of a conversation, the commits of a person, the age of other work. */
@@ -209,7 +215,7 @@ window.moesisLive = function(page) {
     const run = replay && all.find(item => item.id === replay.id)?.run;
     if (!run)
       return '';
-    return `<button type="button" class="secondary" data-live="play">${replay.timer ? 'Pause' : 'Play'}</button><input type="range" id="live-step" min="0" max="${run.places.length - 1}" value="${replay.at}" aria-label="Step of the replay"><span class="muted">${replay.at + 1} of ${run.places.length}, in the order of the steps</span><button type="button" class="link" data-live="replay" data-id="${escape(run.id)}">Close</button>`;
+    return `<button type="button" class="secondary" data-live="play">${replay.timer ? 'Pause' : 'Play'}</button><input type="range" id="live-step" min="0" max="${countOf(run) - 1}" value="${replay.at}" aria-label="Step of the replay"><span class="muted">${replay.at + 1} of ${countOf(run)}, in observed order</span><button type="button" class="link" data-live="replay" data-id="${escape(run.id)}">Close</button>`;
   }
 
   /** Puts new contents on the page and leaves the place and the control in use where they were. */
@@ -318,7 +324,10 @@ window.moesisLive = function(page) {
   }
 
   function play() {
-    const total = () => shown.runs.find(run => run.id === replay?.id)?.places.length ?? 0;
+    const total = () => {
+      const run = shown.runs.find(item => item.id === replay?.id);
+      return run ? countOf(run) : 0;
+    };
     if (replay.at >= total() - 1)
       replay.at = 0;
     replay.timer = setInterval(() => {

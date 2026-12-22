@@ -101,18 +101,29 @@
   }
 
   // ---------- Inputs that keep their text and caret across redraws ----------
-  const draft = h('textarea', { id: 'draft', rows: 1, maxlength: 20000, 'aria-label': 'New objective', 'aria-describedby': 'draft-hint', placeholder: 'Tell your agent what to do. @ for files, / for commands.' });
-  const send = h('button', { type: 'button', id: 'send', class: 'send', 'aria-label': 'Send to your agent', title: 'Send (Enter)', onclick: () => submit() }, icon('send', 15));
+  const draft = h('textarea', { id: 'draft', rows: 1, maxlength: 20000, 'aria-label': 'Message', 'aria-describedby': 'draft-hint', placeholder: 'Tell your agent what to do. @ for files, / for commands.' });
+  const ordinaryHint = draft.placeholder;
+  const followUp = h('button', { type: 'button', class: 'button quiet small', id: 'follow-up', hidden: true, onclick: insertFollowUp });
+  const send = h('button', { type: 'button', id: 'send', class: 'send', 'aria-label': 'Send message', title: 'Send message (Enter)', 'aria-busy': 'false', onclick: () => submit() }, icon('send', 15));
   const mic = h('button', { type: 'button', id: 'mic', class: 'mic', 'aria-label': 'Voice input', 'aria-pressed': 'false', onclick: () => dictate() }, icon('mic', 15));
   const filter = h('input', { id: 'filter', type: 'search', class: 'filter', 'aria-label': 'Filter objectives', placeholder: 'Filter objectives', autocomplete: 'off', spellcheck: 'false' });
   draft.value = saved.draft || '';
   filter.value = saved.filter || '';
 
   const attached = h('div', { id: 'attached-file', class: 'composer-attached', hidden: true });
+  const issues = h('div', { id: 'composer-issues', class: 'composer-issues', hidden: true });
+  const files = h('div', { id: 'composer-files', class: 'composer-files', hidden: true });
   const ask = window.moesisComposer({
     attached: () => attached,
+    // Who gets what is sent now: the agent of the objective that this box continues. The host compares before anything leaves.
+    destination: () => model?.project && {
+      project: model.project.identity, session: model.engine?.session ?? '', profile: model.engine?.profileId, agent: model.engine?.agentId,
+      label: model.engine?.profile, local: Boolean(model.engine?.local)
+    },
+    places: () => ({ chips: files, issues }),
     changed: keepDraft,
     control: kind => ask.open(kind === 'profile' ? profileButton : permissionButton, kind),
+    costs: () => model?.account?.state === 'entitled' && model.account.features?.includes('cost.analysis'),
     field: () => draft,
     post,
     project: () => model?.project?.identity,
@@ -135,7 +146,7 @@
 
   function drawTools() {
     const ready = live && model.trusted;
-    const labels = [[contextButton, 'Attach or mention a file'], [commandsButton, 'All commands'], [profileButton, `Who answers in a new objective: ${model.engine?.profile ?? 'not chosen'}`], [permissionButton, `Permissions: ${model.engine?.permission ?? 'set by the agent'}`]];
+    const labels = [[contextButton, 'Attach or mention a file'], [commandsButton, 'All commands'], [profileButton, `Who answers: ${model.engine?.profile ?? 'not chosen'}`], [permissionButton, `Permissions: ${model.engine?.permission ?? 'set by the agent'}`]];
     for (const [button, label] of labels) {
       button.title = label;
       button.setAttribute('aria-label', label);
@@ -150,13 +161,55 @@
     grow();
   }
 
+  const tabAccepts = () => !model?.tabMovesFocus && !document.body.classList.contains('vscode-using-screen-reader');
+
+  function suggestion() {
+    const item = model?.suggestion;
+    if (live && item && model.trusted && !model.staging && !elsewhere() && !ask.busy && !draft.value &&
+      (!model.voice || model.voice.state === 'idle') && !saved.dismissedSuggestions?.includes(item.id))
+      return item;
+  }
+
+  function dismissFollowUp() {
+    const id = model?.suggestion?.id;
+    if (id && !saved.dismissedSuggestions?.includes(id)) {
+      saved.dismissedSuggestions = [...(saved.dismissedSuggestions ?? []).slice(-39), id];
+      persist();
+      grow();
+    }
+  }
+
+  function insertFollowUp() {
+    const item = suggestion();
+    if (!item)
+      return;
+    draft.focus();
+    draft.setRangeText(item.text, 0, 0, 'end');
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   // The draft starts two lines tall with the microphone beside it and the tools below it. It grows upward from the
   // bottom edge, to at most a third of the view, then scrolls inside itself.
   function grow() {
+    const item = suggestion();
+    draft.placeholder = item?.text ?? ordinaryHint;
+    draft.classList.toggle('suggested', Boolean(item));
+    followUp.hidden = !item;
+    if (item) {
+      followUp.textContent = tabAccepts() ? 'Tab' : 'Insert';
+      followUp.title = 'Insert suggestion: ' + item.text;
+      followUp.setAttribute('aria-label', followUp.title);
+    }
+    const scroll = draft.scrollTop;
     draft.style.height = 'auto';
     const limit = Math.max(72, Math.min(220, Math.round(window.innerHeight / 3)));
     draft.style.height = `${Math.min(limit, Math.max(44, draft.scrollHeight))}px`;
-    send.disabled = !live || ask.busy || !draft.value.trim() || draft.disabled || Boolean(model && elsewhere());
+    draft.scrollTop = scroll;
+    send.setAttribute('aria-busy', String(ask.busy && !ask.staging));
+    send.setAttribute('aria-label', model?.staging ? 'Stage follow-up locally' : 'Send message');
+    send.title = model?.staging ? 'Stage a separate follow-up locally (Enter)' : 'Send message (Enter)';
+    send.setAttribute('aria-disabled', String(ask.busy));
+    send.disabled = !ask.busy && (!live || !draft.value.trim() || draft.disabled || Boolean(model && elsewhere()));
   }
 
   function submit() {
@@ -170,16 +223,31 @@
       return;
     voiceDraft = undefined;
     ask.close();
-    ask.send();
+    ask.send(model?.staging ? { stage: model.staging, session: model.currentId } : undefined);
   }
 
+  draft.addEventListener('compositionstart', dismissFollowUp);
   draft.addEventListener('input', () => {
+    if (draft.value)
+      dismissFollowUp();
     keepDraft();
     ask.typed();
   });
   draft.addEventListener('keydown', event => {
-    if (ask.key(event))
+    if (event.key === 'Enter' && event.repeat)
+      return event.preventDefault();
+    if (event.isComposing || event.keyCode === 229 || ask.key(event))
       return;
+    if (!event.defaultPrevented && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      !ask.menuOpen && suggestion() && (event.key === 'Escape' || (event.key === 'Tab' && tabAccepts()))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape')
+        dismissFollowUp();
+      else
+        insertFollowUp();
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       submit();
@@ -319,8 +387,6 @@
 
   function accountButton() {
     const view = model.account;
-    if (view.state === 'no-account')
-      return h('button', { type: 'button', id: 'account-sign-in', class: 'button primary small', title: view.message, text: 'Sign in', onclick: () => post({ type: 'accountSignIn' }) });
     const attention = view.termsToReview || ['limit-exhausted', 'service-unavailable', 'not-entitled'].includes(view.state) || model.freeProject?.state === 'unregistered';
     const label = view.email ? `Account: ${view.email} · ${accountLines(view)}` : `Account: ${accountLines(view)}`;
     return h('button', {
@@ -392,7 +458,7 @@
           post({ type: 'accountSignOut' });
         }
       }, icon('signOut', 14), 'Sign out')
-        : undefined;
+        : h('button', { type: 'button', id: 'account-sign-in', class: 'menu-item', text: 'Sign in', onclick: () => post({ type: 'accountSignIn' }) });
     return h('div', { id: 'account-menu', class: 'menu', role: 'dialog', 'aria-label': 'Account', onkeydown: menuKeys },
       h('div', { class: 'menu-identity', title: view.message },
         h('span', { class: 'avatar large', 'aria-hidden': 'true' }, view.email ? view.email[0].toUpperCase() : icon('user', 16)),
@@ -401,6 +467,7 @@
           h('span', { class: 'menu-line', role: 'status', text: accountLines(view) }),
           view.host && h('span', { class: 'menu-line', text: view.host }))),
       accountDetails(),
+      model.project && h('button', { type: 'button', class: 'menu-item', text: 'Plans', onclick: () => post({ type: 'work', action: 'plans', project: model.project.identity }) }),
       (view.email || action) && h('div', { class: 'menu-actions' },
         view.email && h('button', {
           type: 'button', id: 'account-refresh', class: 'menu-item', title: 'Read your plan and features again', onclick: () => post({ type: 'accountRefresh' })
@@ -445,7 +512,7 @@
       model && h('div', { class: 'tools' },
         project && iconButton('open-map', 'map', 'Open project map', () => post({ type: 'openProject' })),
         project && engineeringButton(),
-        iconButton('usage', 'chart', 'Usage and cost', () => post({ type: 'usage' })),
+        model.account.state === 'entitled' && model.account.features?.includes('cost.analysis') && iconButton('usage', 'chart', 'Usage and cost', () => post({ type: 'usage' })),
         iconButton('storage', 'storage', 'Storage & activity', () => post({ type: 'storage' })),
         h('div', { class: 'account-wrap' }, accountButton(), accountMenu())));
   }
@@ -559,7 +626,11 @@
 
   function drawHint(hint) {
     // Nothing is said while there is nothing to say, so the space belongs to the objectives.
-    const text = voiceHint || ask.message || (early && !live ? 'Moesis is still starting. Your text is kept.' : '') || (model.trusted ? '' : 'Trust this workspace to let Alphanso read the project.');
+    const profile = model.engine;
+    const help = !model.trusted ? 'Trust this workspace to let Alphanso read the project.'
+      : profile && !profile.agents ? 'No agent or provider is ready. Choose a profile or use Local only.'
+        : profile && !profile.available ? 'The selected profile is unavailable. Choose who answers.' : '';
+    const text = voiceHint || ask.message || (early && !live ? 'Moesis is still starting. Your text is kept.' : '') || help;
     hint.hidden = !text;
     hint.textContent = text;
     hint.classList.toggle('warn', voiceHint ? voiceWarn : ask.warning);
@@ -590,7 +661,7 @@
           }
         })));
     return h('div', { class: 'compose-block' }, offer,
-      h('div', { class: `compose${draft.disabled ? ' disabled' : ''}` }, attached, draft, mic,
+      h('div', { class: `compose${draft.disabled ? ' disabled' : ''}` }, issues, attached, files, draft, mic, followUp,
         h('div', { class: 'compose-actions' }, contextButton, commandsButton, profileButton, permissionButton, send)),
       hint);
   }
@@ -627,7 +698,19 @@
           detail.question && h('p', { text: 'Last question · ' + detail.question }),
           h('p', { text: detail.count > 12 ? '12 of ' + detail.count + ' checks' : detail.count + (detail.count === 1 ? ' check' : ' distinct checks') }),
           ...detail.checks.map(row => h('p', { class: 'resume-check', text: row.label + ' · ' + row.outcome + ' · ' + row.state })),
-          h('p', { text: detail.next })
+          h('p', { text: detail.next }),
+          h('textarea', { 'aria-label': 'Edit handoff', rows: 7, class: 'handoff-draft', maxlength: 20000,
+            text: handoff.draft ?? [detail.question, detail.basis + ' · ' + detail.revision,
+              ...detail.checks.map(row => [row.label, row.outcome, row.state, ...(row.changed ?? [])].join(' · ')), detail.next].filter(Boolean).join('\n'),
+            oninput: event => { handoff.draft = event.target.value; } }),
+          h('button', { type: 'button', class: 'resume-toggle', onclick: event => {
+            const content = event.target.parentElement.querySelector('textarea').value;
+            if (!content.trim() || draft.value.length + content.length + 2 > draft.maxLength)
+              return;
+            draft.value = [draft.value, content].filter(Boolean).join('\n\n');
+            draft.dispatchEvent(new Event('input', { bubbles: true }));
+            draft.focus();
+          } }, 'Add to draft for review')
         ],
         detail && h('button', { type: 'button', class: 'resume-toggle', onclick: inspect }, 'Refresh snapshot')));
   }
@@ -689,7 +772,7 @@
       shown.length ? h('ul', { class: 'list' }, shown.map(objectiveRow))
         : h('p', {
           class: 'empty-note', text: !model.objectivesAvailable ? 'Saved objectives could not be read.' : all.length ? 'No objective matches that filter.'
-            : 'No objectives yet. Describe one below. Your agent does the work, and Alphanso shows what it changed, what depends on it and what is still unverified.'
+            : 'What would you like to work on?'
         }),
       model.earlier.length > 0 && h('div', { class: 'earlier' },
         h('button', {
@@ -750,12 +833,12 @@
     }
     const rows = [];
     if (model.engine) {
-      rows.push(h('dt', { text: 'New objectives use' }), h('dd', { text: model.engine.profile, title: `${model.engine.profile}\nEach objective keeps its own agent.` }));
+      rows.push(h('dt', { text: 'Selected profile' }), h('dd', { text: model.engine.profile, title: `${model.engine.profile}\nEach objective keeps its own agent.` }));
       rows.push(h('dt', { text: 'Permissions' }), h('dd', { text: model.engine.permission, title: model.engine.permission }));
       rows.push(h('dt', { text: 'Agents on this computer' }), h('dd', { text: model.engine.agents ? number(model.engine.agents) : 'None found' }));
     }
-    rows.push(h('dt', { text: 'Managed review' }),
-      h('dd', { text: model.managed.state === 'unavailable' ? 'Sign in to check' : 'Check in objective', title: model.managed.message || '' }));
+    if (model.managed.state !== 'unavailable')
+      rows.push(h('dt', { text: 'Managed review' }), h('dd', { text: 'Check in objective', title: model.managed.message || '' }));
     return h('div', { class: 'engine' },
       h('div', { class: 'engine-head' },
         h('span', { class: `chip ${tone}`, role: 'status', text: label }),
@@ -845,6 +928,8 @@
 
   window.addEventListener('message', event => {
     const message = event.data;
+    if (message?.type === 'contextPreview')
+      return ask.displayPreview(message);
     if (message?.type === 'voice') {
       voiceEvent(message);
       return;

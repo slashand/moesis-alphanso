@@ -1,3 +1,8 @@
+import { projectBriefPreference } from './agent-conversation.js';
+import { contextPreview, decodePreview } from './context-preview.js';
+import type { ContextPreview } from './context-preview.js';
+import { nodeExecutable } from './project-session-service.js';
+import { handoffApplicability } from '@moesis/alphanso/project-workspace';
 import { sessionHandoff } from './session-handoff.js';
 import { decodeViewChoice } from './account.js';
 import type { AccountService, ViewRole } from './account.js';
@@ -6,6 +11,7 @@ import type { ComposerMenuRequest } from './composer-menu.js';
 import type { ComposerService } from './composer-service.js';
 import { decodePalette, openPalette } from './project-commands.js';
 import type { PaletteRequest } from './project-commands.js';
+import { editorAccess } from './editor-access.js';
 import { WorkRefusal, decodeWorkRequest, failureText } from './project-work.js';
 import type { ProjectWork, WorkRequest } from './project-work.js';
 import { randomUUID } from 'node:crypto';
@@ -31,10 +37,15 @@ type OverviewAdapter = {
   /** The agent and permission menus and the file list, shared with the project page. */
   composer: ComposerService;
   workspace: {
+    followUp(project: WorkspaceProject, session: ProjectSession): Promise<{ id: string; text: string } | undefined>;
+    staging(project: string, session: string): string | undefined;
+    stage(project: string, session: string, turn: string, text: string, id: string): Promise<boolean>;
     ask(request: {
+      requestId: string;
       project: string;
       text: string;
-      attachment?: ProjectAttachment
+      attachment?: ProjectAttachment;
+      reviewed?: unknown
     }): Promise<SubmissionResult>;
     newObjective(identity?: string): Promise<void>;
     blanks(identity: string): Promise<{
@@ -56,7 +67,9 @@ type OverviewAdapter = {
     storage(identity?: string): Promise<void>;
   };
   /** The coding agent and permission for the next objective of a project, as the composer names them. */
-  strategy(identity: string): Promise<{
+  strategy(identity: string, session?: import('@moesis/alphanso/project-workspace').ProjectSession): Promise<{
+    agentId?: string;
+    profileId: string;
     agents: number;
     local: boolean;
     permissionLabel: string;
@@ -79,6 +92,7 @@ type OverviewAdapter = {
 
 /** The message contract accepted from the sidebar page. Everything else is ignored. */
 type Request =
+  | ContextPreview
   | WorkRequest
   | {
     type: 'handoff';
@@ -114,10 +128,14 @@ type Request =
   | PaletteRequest
   | {
     type: 'submit';
+    stage?: string;
+    session?: string;
     project: string;
     requestId: string;
     text: string;
-    attachment?: ProjectAttachment
+    attachment?: ProjectAttachment;
+    /** What the developer added to the message, as the page handed it over. The workspace checks it. */
+    reviewed?: unknown
   };
 
 const viewId = 'moesis.projectWorkspace';
@@ -161,6 +179,8 @@ function decodeRequest(value: unknown): Request | undefined {
       return typeof message.id === 'string' && message.id.length <= 128 ? { type: message.type, id: message.id } : undefined;
     case 'session':
       return typeof message.id === 'string' && message.id.length <= 128 ? { type: 'session', id: message.id, fresh: message.fresh === true } : undefined;
+    case 'contextPreview':
+      return decodePreview(message);
     case 'composerMenu':
       return decodeComposerMenu(message);
     case 'palette':
@@ -169,7 +189,7 @@ function decodeRequest(value: unknown): Request | undefined {
       const attachment = message.attachment === undefined ? undefined : decodeAttachment(message.attachment);
       return typeof message.text === 'string' && message.text.length <= maximumMessageText && typeof message.project === 'string' && message.project.length <= 64 &&
         typeof message.requestId === 'string' && message.requestId.length <= 64 && (message.attachment === undefined || attachment)
-        ? { type: 'submit', project: message.project, requestId: message.requestId, text: message.text, attachment } : undefined;
+        ? { type: 'submit', stage: typeof message.stage === 'string' ? message.stage : undefined, session: typeof message.session === 'string' ? message.session : undefined, project: message.project, requestId: message.requestId, text: message.text, attachment, reviewed: message.reviewed } : undefined;
     }
     default:
       return undefined;
@@ -255,11 +275,11 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
   async function collect(): Promise<SidebarModel> {
     const [projects, chosen, recent] = await Promise.all([service.projects(), service.project(), service.recentProjects().catch(() => [])]);
     const account = { ...adapter.account.current(), host: accountHost() };
-    const managed: SidebarModel['managed'] = account.state === 'no-account'
-      ? { state: 'unavailable', message: 'Sign in to start an investigation. Saved work stays open to read.' }
+    const managed: SidebarModel['managed'] = !editorAccess(account).managed
+      ? { state: 'unavailable', message: 'Free local work uses your own agent or provider.' }
       : { state: 'unchecked', message: 'Open an objective to see the managed operations your account can use.' };
     const base = {
-      trusted: vscode.workspace.isTrusted, projects: projects.map(item => ({ identity: item.identity, name: item.name, root: item.root })), recent,
+      brief: projectBriefPreference(context.globalState).enabled(), trusted: vscode.workspace.isTrusted, projects: projects.map(item => ({ identity: item.identity, name: item.name, root: item.root })), recent,
       account, managed, error: error || undefined, notice: notice || undefined, voice: voiceView()
     };
     if (!chosen)
@@ -269,8 +289,8 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
     // Reading it here also refreshes an older answer in the background; the sidebar is drawn again when that changes.
     const work = adapter.work.view(chosen);
     const freeProject = signedIn && vscode.workspace.isTrusted ? adapter.work.answer(chosen) : undefined;
-    const [blanks, savedAnswers, listed, earlier, strategy] = await Promise.all([
-      adapter.workspace.blanks(chosen.identity), adapter.workspace.savedAnswers(chosen.identity).catch(() => []), service.list(chosen).catch(() => undefined), service.legacyObjectives(chosen).catch(() => []), adapter.strategy(chosen.identity).catch(() => undefined)
+    const [blanks, savedAnswers, listed, earlier] = await Promise.all([
+      adapter.workspace.blanks(chosen.identity), adapter.workspace.savedAnswers(chosen.identity).catch(() => []), service.list(chosen).catch(() => undefined), service.legacyObjectives(chosen).catch(() => [])
     ]);
     const objectives = await Promise.all((listed?.sessions ?? []).slice(0, 60).map(async (session): Promise<SidebarObjective> => {
       const passed = session.evidence.filter(item => item.outcome === 'passed').length;
@@ -281,13 +301,20 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
       };
     }));
     const last = service.lastSession(chosen.identity);
+    const active = listed?.sessions.find(item => item.id === last);
+    const strategy = await adapter.strategy(chosen.identity, active).catch(() => undefined);
+    const currentId = blanks.some(item => item.active) ? undefined : (objectives.find(item => item.id === last) ?? objectives.find(item => item.status === 'running'))?.id;
+    const suggestion = active && currentId === active.id && !listed?.unreadable.length && vscode.workspace.isTrusted
+      ? await adapter.workspace.followUp(chosen, active).catch(() => undefined) : undefined;
     return {
       ...base, project: { identity: chosen.identity, name: chosen.name, root: chosen.root }, index: service.indexView(chosen), freeProject, work, engineeringAlerts: adapter.engineering.alerts(chosen.identity),
       changes: vscode.workspace.isTrusted ? service.changesFor(chosen)?.length : undefined,
-      currentId: blanks.some(item => item.active) ? undefined : (objectives.find(item => item.id === last) ?? objectives.find(item => item.status === 'running'))?.id,
+      staging: last && adapter.workspace.staging(chosen.identity, last),
+      currentId, suggestion, tabMovesFocus: vscode.workspace.getConfiguration('editor').get('tabFocusMode', false) ||
+        vscode.workspace.getConfiguration('editor').get<string>('accessibilitySupport') === 'on',
       blanks, savedAnswers: savedAnswers.map(({ id, model, profile, question, savedUtc, session }) => ({ id, model, profile, question, savedUtc, session })),
       objectives, objectivesAvailable: Boolean(listed), earlier: earlier.slice(0, 12),
-      engine: strategy && { agents: strategy.agents, available: strategy.profileAvailable, local: strategy.local, permission: strategy.permissionLabel, profile: strategy.profileLabel }
+      engine: strategy && { agentId: strategy.agentId, agents: strategy.agents, available: strategy.profileAvailable, local: strategy.local, permission: strategy.permissionLabel, profile: strategy.profileLabel, profileId: strategy.profileId, session: last ?? '' }
     };
   }
 
@@ -325,13 +352,17 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
   }
 
   async function submit(request: {
+    requestId: string;
     project: string;
     text: string;
-    attachment?: ProjectAttachment
+    attachment?: ProjectAttachment;
+    reviewed?: unknown
   }): Promise<SubmissionResult> {
     submitting = true;
     try {
       return await adapter.workspace.ask(request);
+    } catch {
+      return { accepted: false, message: 'Delivery is uncertain. Check your saved objectives before sending again.' };
     } finally {
       submitting = false;
     }
@@ -340,6 +371,12 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
   async function handle(request: Request): Promise<void> {
     const chosen = await service.project();
     switch (request.type) {
+      case 'contextPreview': {
+        const preview = await contextPreview(service, chosen, request);
+        if ((await service.project())?.identity === request.project)
+          void view?.webview.postMessage(preview);
+        return;
+      }
       case 'ready':
         // The page shows its own saved model first; the last model from this window replaces it without waiting.
         posted = '';
@@ -350,6 +387,14 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
         return adapter.workspace.newObjective(chosen?.identity);
       case 'submit': {
         const asked = view;
+        if (request.stage !== undefined) {
+          const accepted = Boolean(!request.attachment && request.reviewed === undefined && chosen && request.session && chosen.identity === request.project &&
+            service.lastSession(request.project) === request.session &&
+            await adapter.workspace.stage(request.project, request.session, request.stage, request.text, request.requestId).catch(() => false));
+          void asked?.webview.postMessage({ type: 'submitted', requestId: request.requestId, accepted,
+            message: accepted ? 'Staged locally. Open the conversation to review.' : 'Could not stage this text. Check the run and remove any attachment.' });
+          return;
+        }
         const result: SubmissionResult = submitting ? { accepted: false, message: 'Another investigation is still running.' }
           : chosen?.identity !== request.project ? { accepted: false, message: 'Another project is open now. Look at it, then send again.' }
             : await submit(request);
@@ -358,7 +403,15 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
       }
       case 'composerMenu': {
         const asked = view;
-        void asked?.webview.postMessage(await composerMenu(request, chosen, adapter.composer, service));
+        const last = chosen && service.lastSession(chosen.identity);
+        const session = last ? await service.read(chosen!, last) : undefined;
+        void asked?.webview.postMessage(await composerMenu(request, chosen, adapter.composer, service, chosen && session ? {
+          profile: { session, conversation: chosen.identity + '/' + session.id },
+          choose: async profileId => {
+            await adapter.composer.select(chosen.identity, { profileId });
+            await adapter.composer.assign(session.id, profileId);
+          }
+        } : undefined));
         return;
       }
       case 'palette':
@@ -381,13 +434,14 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
             throw new Error();
           const index = await service.index(chosen, true);
           const views = await service.evidenceViews(session, index);
+          const applicability = await handoffApplicability(index, views, await nodeExecutable());
           const same = await service.read(chosen, session.id);
           if (same?.revision !== session.revision || (await service.project())?.identity !== chosen.identity ||
             !vscode.workspace.isTrusted || !await adapter.account.has('context.reconstruct'))
             throw new Error();
           const dirty = vscode.workspace.textDocuments.some(doc => doc.isDirty &&
             vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.toString() === chosen.folder.toString());
-          await respond(sessionHandoff(session, views, index.identity, dirty));
+          await respond(sessionHandoff(session, views, index.identity, dirty, applicability));
         } catch (failure) {
           await respond(failure instanceof WorkRefusal ? failure.message : 'Unable to confirm this objective. Refresh the project and try again.');
         }
@@ -483,7 +537,7 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
     const request = decodeRequest(value);
     if (!request)
       return;
-    if (request.type === 'composerMenu' || request.type === 'submit')
+    if (request.type === 'composerMenu' || request.type === 'submit' || request.type === 'contextPreview')
       return handle(request).catch(() => undefined);
     const before = error + notice;
     error = '';
@@ -504,7 +558,7 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
       const media = (name: string) => resolved.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', name)).toString();
       resolved.webview.options = { enableScripts: true, enableCommandUris: false, localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')] };
       resolved.webview.html = sidebarShell(randomUUID().replaceAll('-', ''), resolved.webview.cspSource, {
-        script: media('sidebar.js'), style: media('sidebar.css'), iconScript: media('icons.js'), workScript: media('project-work.js'), workStyle: media('project-work.css'), composerScript: media('project-composer.js'), composerStyle: media('project-composer.css'), moesis: media('moesis-icon.png'), alphanso: media('alphanso-title.svg')
+        script: media('sidebar.js'), style: media('sidebar.css'), iconScript: media('icons.js'), workScript: media('project-work.js'), workStyle: media('project-work.css'), composerScripts: ['vendor/sax.js', 'project-mentions.js', 'reference-readers.js', 'alphanso-visual.js', 'project-references.js', 'project-composer.js'].map(media), composerStyle: media('project-composer.css'), moesis: media('moesis-icon.png'), alphanso: media('alphanso-title.svg')
       });
       resolved.webview.onDidReceiveMessage(receive, undefined, context.subscriptions);
       resolved.onDidChangeVisibility(() => refresh(), undefined, context.subscriptions);

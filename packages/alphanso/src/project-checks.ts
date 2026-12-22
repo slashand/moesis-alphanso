@@ -106,6 +106,13 @@ function buildRecipe(index: ProjectIndex, manifest: string, rules: string[], uns
   return undefined;
 }
 
+/**
+ * The files that `node --test` runs when its script names none: tests by name anywhere, and every script under a
+ * `test` folder. Dependencies are never among them.
+ */
+const discoveredByNode = (path: string): boolean => !/(?:^|\/)node_modules\//.test(path) &&
+  (/(?:^|\/)(?:[^/]+[.\-_]test|test-[^/]+|test)\.[cm]?js$/.test(path) || /(?:^|\/)test\/.+\.[cm]?js$/.test(path));
+
 function testRecipe(index: ProjectIndex, testPath: string, reason: string, unsupported: ProjectUnsupportedCheck[]): ProjectCheckRecipe | undefined {
   const manifest = owningManifest(index, testPath);
   if (!manifest)
@@ -124,12 +131,12 @@ function testRecipe(index: ProjectIndex, testPath: string, reason: string, unsup
       continue;
     const flags = parts.slice(1).filter(part => part.startsWith('--'));
     const patterns = parts.slice(1).filter(part => !part.startsWith('--'));
-    if (!flags.every(flag => allowedTestFlags.test(flag)) || !patterns.some(pattern => globMatches(pattern, local)))
+    if (!flags.every(flag => allowedTestFlags.test(flag)) || !(patterns.length ? patterns.some(pattern => globMatches(pattern, local)) : discoveredByNode(local)))
       continue;
     const before = segments.slice(0, position).join(' && ');
     return recipe({
       kind: 'node-test-file.v1', label: `Test ${posix.basename(testPath)}`, manifest, script: 'test', scriptText, cwd,
-      args: [...flags, local], basis: `${reason}; ${manifest} script "test" runs ${patterns.join(' ')} with node --test`,
+      args: [...flags, local], basis: `${reason}; ${manifest} script "test" runs ${patterns.length ? patterns.join(' ') : 'the test files that Node finds'} with node --test`,
       covers: 'files', testPath, ...(before ? { prerequisite: before } : {})
     });
   }

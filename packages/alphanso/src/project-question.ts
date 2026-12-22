@@ -1,3 +1,4 @@
+import { versionRequest } from './version-comparison.js';
 import { commonQuestionWord } from './project-intelligence.js';
 import type { ProjectIndex } from './project-intelligence.js';
 
@@ -34,6 +35,11 @@ const stem = (word: string): string => word.length > 4 && word.endsWith('s') && 
 
 /** What a question asks for, from its words alone. */
 export function questionAim(text: string): QuestionAim {
+  const request = versionRequest(text);
+  if (request)
+    return request.repair ? 'change' : 'explain';
+  if (/\bworks with\b/i.test(text) && !changeRequest.test(text) && !statusQuestion.test(text.replace(/\bworks with\b/gi, '')))
+    return 'explain';
   return assessmentQuestion.test(text) ? 'assessment' : changeRequest.test(text) && !writtenAnswer.test(text) ? 'change' : productQuestion.test(text) ? 'strategy' : statusQuestion.test(text) ? 'status' : 'explain';
 }
 

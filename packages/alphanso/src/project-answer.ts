@@ -1,3 +1,6 @@
+import { projectInsight } from './project-insight.js';
+import { folder as mentionedFolder, search as searchMentions } from './project-mentions.js';
+import { releaseEvidence } from './release-evidence.js';
 import { codeName, commonQuestionWord, quotedText } from './project-intelligence.js';
 import type { ProjectIndex, ProjectRelationship, ProjectRelationshipKind } from './project-intelligence.js';
 import type { projectReview } from './project-review.js';
@@ -28,7 +31,7 @@ export type ProjectAnswer = {
 };
 
 type Antecedent = Pick<ProjectSessionInvestigation, 'focus' | 'indexIdentity' | 'question'>;
-type Review = Pick<ReturnType<typeof projectReview>, 'checks' | 'current'>;
+type Review = Pick<ReturnType<typeof projectReview>, 'checks' | 'comparison' | 'current'>;
 
 const maximumPlaces = 5;
 const maximumQuestion = 2000;
@@ -165,7 +168,8 @@ export function projectAnswer(session: ProjectSession, index: ProjectIndex | und
   if (!latest)
     return undefined;
   const { report } = latest;
-  const question = latest.question.trim();
+  // A mention reads the same with either separator, with or without quotes.
+  const question = searchMentions(latest.question.trim(), true);
   const current = Boolean(index) && !dirty && review.current && index!.identity === latest.indexIdentity;
   const outdated = Boolean(index) && !dirty && !current;
   const limits = [
@@ -178,6 +182,11 @@ export function projectAnswer(session: ProjectSession, index: ProjectIndex | und
     return { title, body, places: places.slice(0, maximumPlaces), more: Math.max(0, places.length - maximumPlaces), note: limits || undefined, next, outdated };
   }
 
+  if (review.comparison && index && !dirty) {
+    const release = releaseEvidence(index, latest.question);
+    const places = release?.facts.flatMap(item => item.origin ? [{ ...item.origin, detail: item.source }] : []) ?? [];
+    return answer('Version comparison', review.comparison, places.length ? places : report.findings.map(item => ({ path: item.path, line: item.line, detail: item.reason })), release?.next);
+  }
   const files = index ? namedFiles(index, question) : [];
   const symbols = index ? namedSymbols(index, question) : [];
   const relation = relationQuestion.test(question);
@@ -185,7 +194,8 @@ export function projectAnswer(session: ProjectSession, index: ProjectIndex | und
   if (securityQuestion.test(question) && !navigation)
     return answer('No security assessment was made',
       `Alphanso only searched the names and text of ${count(report.sourcesRead, 'saved source')}. Matches, or none, cannot show whether this project is secure, and no security check ran.`,
-      [], 'Use a security scanner, or a report about this revision. Alphanso can find where a file or symbol is used.');
+      current && index ? projectInsight(index, question).sources.map(({ path, line, reason }) => ({ path, line, detail: reason })) : [],
+      'Review these entry points and the checks that cover them.');
   if (!current || !index)
     return answer(dirty ? 'Save your edits to get an answer' : 'This answer needs the current project', 'The findings below are the ones recorded earlier.');
 
@@ -253,7 +263,7 @@ export function projectAnswer(session: ProjectSession, index: ProjectIndex | und
   if (symbols.length && !files.length)
     return answer(symbols.length === 1 ? `${symbols[0].name} is declared here` : 'Matching declarations', symbols.length === 1 ? `In ${symbols[0].path}, line ${symbols[0].line}.` : `${count(symbols.length, 'declaration')} with that name.`,
       symbols.map(symbol => ({ path: symbol.path, line: symbol.line, detail: symbol.name })));
-  const folder = question.split(/\s+/).map(word => word.replace(/^@/, '')).find(word => word.endsWith('/') && word.length > 1);
+  const folder = mentionedFolder(question) ?? question.split(/\s+/).map(word => word.replace(/^@/, '')).find(word => word.endsWith('/') && word.length > 1);
   const inside = folder ? [...index.sources.keys()].filter(path => path.startsWith(folder)) : [];
   if (folder && inside.length)
     return answer(folder, `It holds ${count(inside.length, 'indexed source')}.`, inside.map(path => ({ path })));

@@ -5,12 +5,11 @@ import type { AccountService, FreeProjectView } from './account.js';
 import { portableProjectIdentity } from './free-project.js';
 
 /** Why new work cannot start. `unverified` means nobody answered; it never says that another project is active. */
-export type WorkReason = 'another-project' | 'outside-project' | 'signed-out' | 'unregistered' | 'unverified';
+export type WorkReason = 'another-project' | 'outside-project' | 'unregistered' | 'unverified';
 
 const messages: Record<WorkReason, string> = {
   'another-project': 'Your Free project is already active. You can browse this project and read saved work.',
-  'outside-project': 'New work on the Free plan belongs to a file in your open Free project. You can still read and edit this file.',
-  'signed-out': 'Sign in to start new work. You can explore this project and read saved work without an account.',
+  'outside-project': 'Open the folder containing this file to start work. You can still read and edit this file.',
   unregistered: 'Your Free plan includes one active project. Use this project to start investigations, checks and coding agents here.',
   unverified: 'Reconnect to verify your active project. You can browse and read saved work meanwhile.'
 };
@@ -19,7 +18,6 @@ const messages: Record<WorkReason, string> = {
 const briefs: Record<WorkReason, string> = {
   'another-project': 'Not started. Another project is your active Free project.',
   'outside-project': messages['outside-project'],
-  'signed-out': 'Not started. Sign in first.',
   unregistered: 'Not started. Choose this project for your Free plan first.',
   unverified: 'Not started. Your active project could not be confirmed.'
 };
@@ -69,8 +67,7 @@ export type WorkProject = {
 };
 
 /**
- * What was confirmed when work was admitted. `basis` names the registration and its revision, so work admitted before
- * a move, a sign-out or another account's sign-in is recognized and stops before its next protected step.
+ * A local trust decision expires when the workspace or account changes.
  */
 export type WorkAdmission = {
   projects: readonly WorkProject[];
@@ -87,6 +84,8 @@ export type WorkView = {
   canOpenActive: boolean;
   /** The folder name of that project on this computer. */
   activeName?: string;
+  /** A deliberate local switch never moves an account registration. */
+  local?: boolean;
   /** The registration a move would replace. */
   revision?: number;
   /** A move that waits for an answer, and whether its target is this project. */
@@ -129,16 +128,7 @@ type Remembered = {
 };
 
 const rememberedKey = 'moesis.projectWork.v1';
-/** One answer serves the steps that follow one another at once. Later steps ask again. */
-const coalesceMilliseconds = 2000;
-const viewMilliseconds = 60000;
-
-/**
- * Decides whether new work may start in a project. Every entry point asks it: commands, pages, background work and
- * each effect of a model run. The plan and the registration come from the account service, never from a page. On the
- * Free plan the answer must be live; a paid plan confirmed earlier keeps working while the service is unreachable.
- * Reading, navigation, stopping, recovery and provider settings never ask.
- */
+/** Local work requires trust. Only explicit hosted registration actions contact the account service. */
 export function projectWork(context: vscode.ExtensionContext, account: AccountService) {
   const changed = new vscode.EventEmitter<void>();
   const answers = new Map<string, {
@@ -146,12 +136,15 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
     at: number
   }>();
   const asking = new Map<string, Promise<FreeProjectView>>();
-  const refused = new Set<string>();
   const references = new Map<string, Promise<WorkProject | undefined>>();
   let generation = 0;
   let person = who();
+  let lastStatus = account.current();
 
-  /** The account and site this window is signed in with, as far as it knows. */
+  const offline = () => {
+    const status = account.current();
+    return status.state !== 'entitled' || status.viewAs?.unsure;
+  };
   function who(): string {
     let site = '';
     try {
@@ -187,7 +180,6 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
     generation++;
     answers.clear();
     asking.clear();
-    refused.clear();
   }
 
   async function ask(project: WorkProject): Promise<FreeProjectView> {
@@ -215,25 +207,6 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
     return request;
   }
 
-  /** What an answer means for new work: a basis to work on, or the reason there is none. */
-  function decision(view: FreeProjectView): string | WorkReason {
-    switch (view.state) {
-      case 'paid':
-        return 'paid:';
-      case 'registered':
-        return view.thisProject ? `free:${view.projectId ?? ''}:${view.revision ?? 1}` : 'another-project';
-      case 'signed-out':
-      case 'unregistered':
-        return view.state;
-      case 'not-offered':
-      case 'unavailable':
-        // A paid plan this editor confirmed earlier keeps its local work when the service cannot be reached.
-        return account.paidEarlier() ? 'paid:' : 'unverified';
-      case 'refused':
-        return 'unverified';
-    }
-  }
-
   /** The open project that holds a file. Text that was never saved belongs to the window's first project. */
   async function projectOf(uri: vscode.Uri): Promise<WorkProject | undefined> {
     const folder = uri.scheme === 'untitled' ? vscode.workspace.workspaceFolders?.[0] : vscode.workspace.getWorkspaceFolder(uri);
@@ -249,24 +222,9 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
   }
 
   async function admitted(projects: readonly WorkProject[]): Promise<WorkAdmission> {
-    const started = generation;
-    const bases = new Set<string>();
-    for (const project of new Map(projects.map(item => [item.identity, item])).values()) {
-      const known = answers.get(project.identity);
-      const basis = decision(known && Date.now() - known.at < coalesceMilliseconds ? known.view : await ask(project));
-      if (!basis.includes(':')) {
-        if (!refused.has(project.identity)) {
-          refused.add(project.identity);
-          changed.fire();
-        }
-        throw new WorkRefusal(basis as WorkReason);
-      }
-      refused.delete(project.identity);
-      bases.add(basis);
-    }
-    if (started !== generation)
-      throw new WorkRefusal('unverified', 'Your account changed while this was being confirmed. Try again.');
-    return { projects, basis: [...bases].sort().join('\n') };
+    if (!vscode.workspace.isTrusted)
+      throw new WorkRefusal('unverified', 'Trust this workspace before starting work.');
+    return { projects, basis: 'local:' + generation + ':' + JSON.stringify(projects.map(item => [item.identity, item.root])) };
   }
 
   /** Confirms new work in these projects. Throws a `WorkRefusal` before anything has started. */
@@ -287,9 +245,6 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
     }
     if (outside) {
       // A file outside every open folder belongs to no project that could be the active one.
-      const status = await account.view();
-      if (status.state === 'no-account' || status.state === 'signing-in')
-        throw new WorkRefusal('signed-out');
       if (!account.paidEarlier())
         throw new WorkRefusal('outside-project');
     }
@@ -298,38 +253,24 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
 
   /** Confirms again before a later protected step, on the same basis as the admission. */
   async function still(admission: WorkAdmission): Promise<void> {
-    const now = await admitted(admission.projects);
-    if (now.basis !== admission.basis)
-      throw new WorkRefusal('another-project', 'Your plan or your Free project changed while this was running. What it had already produced is kept, and nothing more was started.');
+    if ((await admitted(admission.projects)).basis !== admission.basis)
+      throw new WorkRefusal('unverified', 'The workspace or account changed. Review this action again.');
   }
 
-  /**
-   * Whether the automatic local index may read this project. It is useful before an account exists, so only a project
-   * known to be outside the active one is withheld. The first answer of a window is awaited rather than assumed.
-   */
-  function discovery(project: WorkProject): 'allowed' | 'waiting' | 'withheld' {
-    const known = answers.get(project.identity)?.view;
-    if (known && known.state !== 'unavailable')
-      return decision(known) === 'another-project' ? 'withheld' : 'allowed';
-    if (!known && account.current().email && vscode.workspace.isTrusted) {
-      void ask(project);
-      return 'waiting';
-    }
-    return !account.paidEarlier() && remembered().others.includes(project.identity) ? 'withheld' : 'allowed';
+  function discovery(_project: WorkProject): 'allowed' | 'waiting' | 'withheld' {
+    return vscode.workspace.isTrusted ? 'allowed' : 'withheld';
   }
 
-  /** Refuses a project index that may not be generated. A saved index and saved work stay readable. */
   async function discover(project: WorkProject): Promise<void> {
-    if (discovery(project) === 'waiting')
-      await ask(project);
-    if (discovery(project) === 'withheld')
-      throw new WorkRefusal('another-project');
+    await admitted([project]);
   }
 
-  /** Whether work nobody asked for may run here now. A no stays silent, because nobody is waiting for the result. */
+  function permitted(_project: WorkProject): boolean {
+    return vscode.workspace.isTrusted;
+  }
+
   async function automatic(project: WorkProject): Promise<boolean> {
-    const known = answers.get(project.identity);
-    return decision(known && Date.now() - known.at < coalesceMilliseconds ? known.view : await ask(project)).includes(':');
+    return permitted(project);
   }
 
   /** The active project's folder, when this computer confirmed it under the registration that is current. */
@@ -338,26 +279,11 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
     return active && view?.state === 'registered' && !view.thisProject && view.projectId === active.registration ? active : undefined;
   }
 
-  /** What a page shows for this project now. An older answer is refreshed in the background and `changed` fires. */
-  function view(project: WorkProject): WorkView {
-    const known = answers.get(project.identity);
-    if ((!known || Date.now() - known.at >= viewMilliseconds) && vscode.workspace.isTrusted)
-      void ask(project);
-    const asked = refused.has(project.identity);
-    if (!known)
-      return { state: 'checking', message: '', asked, canOpenActive: false };
-    const found = decision(known.view);
-    if (found.includes(':'))
-      return { state: 'active', message: '', asked: false, canOpenActive: false };
-    const reason = found as WorkReason;
-    const active = activeHere(known.view);
-    return {
-      state: reason, message: messages[reason], asked, canOpenActive: Boolean(active), ...(active ? { activeName: active.name } : {}),
-      ...(known.view.state === 'registered' ? { revision: known.view.revision, move: known.view.move } : {})
-    };
+  function view(_project: WorkProject): WorkView {
+    return { state: vscode.workspace.isTrusted ? 'active' : 'unverified', local: true, asked: false,
+      canOpenActive: false, message: vscode.workspace.isTrusted ? '' : 'Trust this workspace to start work.' };
   }
 
-  /** The last answer for the account menu. */
   const answer = (project: WorkProject): FreeProjectView | undefined => answers.get(project.identity)?.view;
 
   let unresolved: ((active?: {
@@ -369,6 +295,8 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
   async function act({ action, project: named }: WorkRequest, project: WorkProject | undefined): Promise<string | undefined> {
     if (!project || project.identity !== named)
       throw new Error('The page moved to another project. Try again.');
+    if (offline() && ['move', 'open-active', 'check', 'use'].includes(action))
+      throw new Error('This account action is unavailable. Local work needs only a trusted workspace.');
     switch (action) {
       case 'sign-in':
         // The sidebar shows the code to confirm and how the sign-in ended.
@@ -420,7 +348,9 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
 
   context.subscriptions.push(changed, account.changed(() => {
     const now = who();
-    if (now !== person) {
+    const status = account.current();
+    if (now !== person || lastStatus.state !== status.state || lastStatus.plan !== status.plan || lastStatus.viewAs?.viewing !== status.viewAs?.viewing) {
+      lastStatus = status;
       person = now;
       reset();
     }
@@ -428,9 +358,12 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
     for (const known of answers.values())
       known.at = 0;
     changed.fire();
-  }), vscode.workspace.onDidChangeWorkspaceFolders(() => references.clear()));
+  }), vscode.workspace.onDidChangeWorkspaceFolders(() => {
+    references.clear();
+    generation++;
+  }));
   return {
-    act, answer, automatic, changed: changed.event, confirm, confirmFiles, discover, discovery, projectOf, still, view,
+    act, answer, automatic, changed: changed.event, confirm, confirmFiles, discover, discovery, permitted, projectOf, still, view,
     /** Names what must end or be reconciled before the Free project may move. Set once that work can be read. */
     beforeMove: (check: NonNullable<typeof unresolved>) => {
       unresolved = check;

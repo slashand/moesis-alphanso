@@ -127,7 +127,7 @@ window.moesisSkills = kit => {
     const library = view.skills.filter(item => item.where === 'library');
     const found = view.skills.filter(item => item.where === 'agent');
     const places = [...new Map(found.map(item => [item.place.label, item.place])).values()];
-    const locked = !view.grants.outdated || !view.grants.history;
+
     return [
       card('skills-library', 'Your skills', null,
         h('p', {}, 'A skill is a folder with a SKILL.md, in the open Agent Skills format. Your library is kept at ', code(view.library),
@@ -146,7 +146,6 @@ window.moesisSkills = kit => {
       card('skills-found', 'Skills your agents read', 'Found where each agent looks for them: your personal folders, and this project’s when it is trusted. Moesis reads them and never moves or changes them.',
         places.length ? places.map(place => h('div', { class: 'skill-place' }, h('h3', {}, place.label, ' ', h('small', {}, `read by ${place.readers.join(', ')}`)), list(found.filter(item => item.place.label === place.label), view)))
           : empty('No agent has a skill yet.')),
-      locked && note(model().account?.state === 'entitled' ? 'Your plan does not include outdated copies or skill versions.' : 'Sign in from the Moesis sidebar to use outdated copies and skill versions if your plan includes them.')
     ];
   }
 

@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import * as vscode from 'vscode';
 import type { PortableProjectIdentity } from './free-project.js';
-import { noPictures, pictureDepths } from './project-pictures.js';
+import { localFree, pictureDepths } from './project-pictures.js';
 import type { Pictures } from './project-pictures.js';
 import { ManagedRefusal } from './managed-review.js';
 import type { ManagedTransport } from './managed-review.js';
@@ -28,7 +28,7 @@ const clientName = computer ? `Moesis for VS Code · ${computer}` : 'Moesis for 
 
 /** What the workbench shows about the Moesis account. Local work never depends on it. */
 export type AccountView = {
-  /** `checking`: nothing has been confirmed in this window yet; the last known email and plan are shown meanwhile. */
+  /** `checking`: nothing has been confirmed in this window yet; the last known email, plan and views are shown meanwhile. */
   state: 'checking' | 'entitled' | 'limit-exhausted' | 'no-account' | 'not-entitled' | 'service-unavailable' | 'signing-in';
   message: string;
   /** Why the last sign-in ended without one, or that it ended. It stays until it is dismissed or signing in starts again. */
@@ -221,6 +221,20 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
     at: number
   } | undefined;
   let notice = '';
+  let identityGeneration = 0;
+  let signingOut = false;
+  /** The newest answer in which the service confirmed this account, in this window. The saved one bridges a start only. */
+  let lastAnswer: Known | undefined;
+
+  // Sign-out or a replaced token invalidates pending replies as well as the displayed plan.
+  function invalidateIdentity(): void {
+    identityGeneration++;
+    cached = undefined;
+    confirmed = undefined;
+    lastAnswer = undefined;
+    revision = 0;
+    refresh();
+  }
   /** The newest choice of a view that this window knows. An answer from before it is never shown. */
   let revision = 0;
   /** What was looked through when the service answered last, and when that was. */
@@ -310,20 +324,29 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
   }
 
   const known = () => context.globalState.get<Known>(knownKey);
-  const localWork = 'You can explore projects on this computer without an account.';
+  /**
+   * The plan and the views that the service confirmed last for a paying account. They bridge the start of a window and
+   * an unreachable service, so that what was paid for does not disappear with the connection. While another plan is
+   * looked through, nothing is remembered.
+   */
+  const remembered = (previous: Known | undefined): Pick<AccountView, 'pictures' | 'plan'> =>
+    previous && !unpaid(previous.plan) && !confirmed?.viewAs.viewing ? { plan: previous.plan, pictures: previous.pictures } : {};
+  const localWork = 'Free local work is available with your own coding agent or provider.';
 
-  async function read(): Promise<AccountView> {
+  async function read(generation: number): Promise<AccountView> {
+    if (signingOut)
+      return { state: 'no-account', ...localFree, message: localWork };
     if (signing)
       return { state: 'signing-in', features: [], userCode: signing.userCode, message: `Confirm the code ${signing.userCode} in your browser to finish signing in.` };
     if (starting)
       return { state: 'signing-in', features: [], message: 'Contacting the Moesis account service…' };
     const token = await context.secrets.get(tokenKey);
-    if (!token)
-      return { state: 'no-account', features: [], message: notice || `Sign in to request early access. ${localWork}`, ...(notice ? { notice } : {}) };
-    const previous = known();
-    /** The last known account. A view stays with it for a short time, and then waits for the service. */
+    if (!token || generation !== identityGeneration)
+      return { state: 'no-account', ...localFree, message: notice || localWork, ...(notice ? { notice } : {}) };
+    const previous = lastAnswer ?? known();
+    /** Keep the known account, its plan and its views. No feature comes along: every hosted action still asks the service. */
     const silent = (message: string): AccountView => ({
-      state: 'service-unavailable', features: previous?.features ?? [], pictures: previous?.pictures, email: previous?.email, plan: previous?.plan, message,
+      state: 'service-unavailable', ...localFree, ...remembered(previous), email: previous?.email, message,
       ...(confirmed ? { viewAs: { ...confirmed.viewAs, ...(confirmed.viewAs.viewing && Date.now() - confirmed.at > unconfirmedMs ? { unsure: true as const } : {}) } } : {})
     });
     let response: Response;
@@ -332,12 +355,15 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
     } catch {
       return silent(`The Moesis account service cannot be reached right now. ${localWork}`);
     }
+    if (generation !== identityGeneration)
+      return { state: 'checking', ...localFree, message: localWork };
     if (response.status === 401) {
       await context.secrets.delete(tokenKey);
       await context.globalState.update(knownKey, undefined);
       confirmed = undefined;
+      lastAnswer = undefined;
       notice = `Your sign-in has ended. Sign in again when you need it. ${localWork}`;
-      return { state: 'no-account', features: [], message: notice, notice };
+      return { state: 'no-account', ...localFree, message: notice, notice };
     }
     const body = response.ok ? await response.json().catch(() => undefined) as {
       state?: unknown;
@@ -354,6 +380,8 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
     } | undefined : undefined;
     if (!body || typeof body.account?.email !== 'string' || !['entitled', 'limit-exhausted', 'not-entitled'].includes(body.state as string))
       return silent(`The Moesis account service gave an unexpected answer. ${localWork}`);
+    if (generation !== identityGeneration)
+      return { state: 'checking', ...localFree, message: localWork };
     if (Number.isSafeInteger(body.viewRevision)) {
       // Two answers can cross on the way. The one from before the latest choice is left out, and the next one counts.
       if (Number(body.viewRevision) < revision && cached)
@@ -366,13 +394,16 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
     const email = body.account.email.slice(0, 254);
     const { pictures } = body;
     const answer = { email, plan, features, pictures } satisfies Known;
-    if (JSON.stringify(previous) !== JSON.stringify(answer))
+    if (JSON.stringify(known()) !== JSON.stringify(answer))
       await context.globalState.update(knownKey, answer);
     if (body.renewToken === true)
       await renew(token);
     const state = body.state as 'entitled' | 'limit-exhausted' | 'not-entitled';
     const viewAs = body.views === true ? decodeViews(await request('GET', '/v1/view').catch(() => undefined)) ?? confirmed?.viewAs : undefined;
+    if (generation !== identityGeneration)
+      return { state: 'checking', ...localFree, message: localWork };
     confirmed = viewAs && { at: Date.now(), viewAs };
+    lastAnswer = answer;
     return {
       state, email, plan, features, pictures, ...(viewAs ? { viewAs } : {}), ...(body.termsToReview === true ? { termsToReview: true as const } : {}),
       message: viewAs?.viewing ? `Signed in as ${email}. You see Moesis as ${viewAs.name ?? plan}. Your own plan is ${viewAs.plan}.`
@@ -413,7 +444,10 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
   async function view(force = false): Promise<AccountView> {
     if (!force && !signing && !starting && cached && Date.now() - cached.at < recentMs)
       return cached.view;
-    const fresh = await read().catch((error: unknown): AccountView => ({ state: 'service-unavailable', features: [], message: error instanceof Error ? error.message : 'The Moesis account service is not configured.' }));
+    const generation = identityGeneration;
+    const fresh = await read(generation).catch((error: unknown): AccountView => ({ state: 'service-unavailable', ...localFree, message: error instanceof Error ? error.message : 'The Moesis account service is not configured.' }));
+    if (generation !== identityGeneration)
+      return cached?.view ?? view();
     cached = { view: fresh, at: Date.now() };
     return fresh;
   }
@@ -423,7 +457,7 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
    * while the first answer is fetched. `changed` fires when a newer answer differs from the one returned here.
    */
   function current(): AccountView {
-    const shown: AccountView = cached?.view ?? { state: 'checking', features: known()?.features ?? [], pictures: known()?.pictures, email: known()?.email, plan: known()?.plan, message: 'Checking your Moesis account…' };
+    const shown: AccountView = cached?.view ?? { state: 'checking', ...localFree, ...remembered(lastAnswer ?? known()), email: (lastAnswer ?? known())?.email, message: 'Checking your Moesis account…' };
     if (!checking && (!cached || signing || starting || Date.now() - cached.at >= recentMs)) {
       checking = true;
       void view().then(fresh => {
@@ -546,14 +580,22 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
 
   /** Forgets the token on this computer and asks the service to revoke it. */
   async function signOut(): Promise<void> {
-    confirmed = undefined;
-    const token = await context.secrets.get(tokenKey);
+    if (signingOut)
+      return;
+    signingOut = true;
+    notice = '';
+    invalidateIdentity();
+    let token: string | undefined;
+    try {
+      token = await context.secrets.get(tokenKey);
+      await context.secrets.delete(tokenKey);
+      await context.globalState.update(knownKey, undefined);
+    } finally {
+      signingOut = false;
+      invalidateIdentity();
+    }
     if (token)
       await call('/v1/sign-out', { body: {}, token }).catch(() => undefined);
-    await context.secrets.delete(tokenKey);
-    await context.globalState.update(knownKey, undefined);
-    notice = '';
-    refresh();
   }
 
   /**
@@ -571,7 +613,7 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
       return { state: 'not-offered' };
     if (response?.status === 401) {
       refresh();
-      return { state: 'signed-out', message: 'Your sign-in has ended. Sign in again to start new work.' };
+      return { state: 'signed-out', message: 'Your sign-in has ended. Free local work is still available.' };
     }
     const body = await response?.json().catch(() => undefined) as {
       plan?: unknown;
@@ -655,19 +697,26 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
     await vscode.env.openExternal(vscode.Uri.parse(`${serviceOrigin()}/${page}`));
   }
 
-  /** Whether the last answer from the service named a paid plan. Only an unreachable service makes this decide anything. */
-  const paidEarlier = (): boolean => !unpaid(known()?.plan);
+  /** Only a current verified plan can cover work outside the local project. */
+  const paidEarlier = (): boolean => {
+    const status = current();
+    return status.state === 'entitled' && !status.viewAs?.unsure && !unpaid(status.plan);
+  };
 
   /** The views of a project for the plan that is known now, and how each is drawn. It waits for nothing. */
   const pictures = (): Pictures => {
     const view = current();
-    return view.viewAs?.unsure ? noPictures : pictureDepths(view.pictures, view.features);
+    // A window that starts, and one that cannot reach the service, show the views confirmed last. Missing fields stay Free.
+    const known = view.state === 'entitled' || view.state === 'checking' || view.state === 'service-unavailable';
+    return known && !view.viewAs?.unsure ? pictureDepths(view.pictures) : localFree.pictures;
   };
 
   /** True only when the service currently confirms the feature for this account. Unknown or unreachable means false. */
   async function has(feature: string): Promise<boolean> {
-    const current = await view();
-    return current.state === 'entitled' && current.features.includes(feature);
+    if (current().state !== 'entitled')
+      return false;
+    const status = await view();
+    return status.state === 'entitled' && !status.viewAs?.unsure && status.features.includes(feature);
   }
 
   let front = Date.now();
@@ -695,10 +744,10 @@ export function accountService(context: vscode.ExtensionContext, guide: (query: 
   context.subscriptions.push(changed, sign, changed.event(showSign), { dispose: () => clearInterval(looking) }, context.secrets.onDidChange(event => {
     // Another window signed in or out, or renewed the token.
     if (event.key === tokenKey)
-      refresh();
+      invalidateIdentity();
   }), vscode.workspace.onDidChangeConfiguration(event => {
     if (event.affectsConfiguration('moesis.account'))
-      refresh();
+      invalidateIdentity();
   }), vscode.window.onDidChangeWindowState(state => {
     if (!state.focused)
       return;

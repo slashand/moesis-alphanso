@@ -3,7 +3,8 @@
 // and shows.
 window.moesisComposer = function(page) {
   'use strict';
-  const { attached, changed, control, field, post, project, update } = page;
+  const { attached, changed, control, destination, field, places, post, project, update } = page;
+  const mentions = window.moesisProjectMentions;
   const maximumText = 20_000;
   const answerWait = 60000;
   const listWait = 15000;
@@ -13,11 +14,18 @@ window.moesisComposer = function(page) {
   const glyphs = {
     attach: 'M12.5 7.2 7 12.7a3 3 0 0 1-4.3-4.3l5.9-5.9a2 2 0 0 1 2.9 2.9l-5.7 5.6a1 1 0 0 1-1.4-1.4L9.2 4.8',
     check: 'M3.5 8.5l3 3 6-7',
+    copy: 'M5.5 5.5h8v8h-8zM3 10.500V2.500h8',
     close: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+    gear: 'M8 6.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4zM8 3.8a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4zM8 1.9v1.9M8 12.2v1.9M1.9 8h1.9M12.2 8h1.9M3.7 3.7l1.3 1.3M11 11l1.3 1.3M3.7 12.3 5 11M11 5l1.3-1.3',
     file: 'M3.5 1.8h5.2l3.8 3.8v8.6h-9zM8.7 1.8v3.8h3.8',
     folder: 'M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z',
+    picture: 'M2.5 3.5h11v9h-11zM2.5 10.500l3-3 2.500 2.500 2-2 3.500 3.500M10.500 6.200a.7.7 0 1 0 0-.01',
     mention: 'M10.6 8a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0zM10.6 5.4v3.4c0 2.2 3 1.8 3-.8A5.6 5.6 0 1 0 11.2 12.6'
   };
+  /** The text for which a mention outside the project was pointed out. Sent again unchanged, it goes as it is written. */
+  let asWritten;
+  /** The unconfirmed message about which the developer was warned before sending files again. */
+  let warnedAbout;
   let attachment;
   let attaching;
   let dismissed;
@@ -27,7 +35,18 @@ window.moesisComposer = function(page) {
   let scope;
   let sequence = 0;
   let unanswered;
+  let revision = 0;
   let warning = false;
+
+  /** Files, documents and pictures of this computer that go along, and the bar that says what could not be added. */
+  const refs = window.moesisReferences({
+    // A page that shows no chips and names no recipient can still send words.
+    destination: destination ?? (() => undefined), places: places ?? (() => ({})), field, glyph, locked: () => Boolean(question),
+    resized: () => {
+      place();
+      update();
+    }
+  });
 
   // ---------- One message at a time ----------
   function say(text = '', warn = false) {
@@ -38,14 +57,39 @@ window.moesisComposer = function(page) {
 
   /** Sends the message and keeps it in the field until the host accepts exactly this one. It is never sent again by itself. */
   function send(details) {
-    if (question)
+    if (question || attaching)
       return;
     const text = field().value;
     if (slash())
       return;
     if (!text.trim())
       return say('Write a message first.', true);
-    const sent = { requestId: `question-${Date.now()}-${++sequence}`, project: project(), text };
+    if (unanswered && unanswered.project === project() && unanswered.text === text)
+      return say('Delivery uncertain. Check this objective before sending another message.', true);
+    if (unanswered && refs.count && warnedAbout !== unanswered.requestId) {
+      // Said once. The files of an unconfirmed message may have arrived, and only the developer can tell.
+      warnedAbout = unanswered.requestId;
+      return refs.error('The message before this one was not confirmed, so it may have arrived with its files. Look at its objective first. Press Enter again to send these files now.');
+    }
+    if (details?.stage && refs.count)
+      return refs.error('Files cannot wait with a staged message. Send them when your agent is free, or remove them.');
+    if (refs.count && refs.reviewPictures())
+      return;
+    let outgoing = text;
+    let reviewed;
+    try {
+      if (asWritten !== text)
+        outgoing = mentions.outgoing(text);
+      reviewed = refs.payload();
+    } catch (problem) {
+      if (!(problem instanceof mentions.MentionProblem))
+        return refs.error(problem.message);
+      // Said once. Words that only look like a path, such as a string in code, go with the next Enter.
+      asWritten = text;
+      return refs.error(problem.file ? `Couldn’t attach ${problem.file}. ${problem.message} Paste the file here, drop it with Shift held, or choose + and then Import a reference. Press Enter again to send the words as they are.`
+        : `${problem.message} Press Enter again to send the words as they are.`);
+    }
+    const sent = { requestId: globalThis.crypto?.randomUUID?.() ?? `question-${Date.now()}-${++sequence}`, project: project(), text, revision, attachment, local: Boolean(details?.stage), files: reviewed && refs.held() };
     question = sent;
     unanswered = undefined;
     sent.timer = setTimeout(() => {
@@ -53,35 +97,43 @@ window.moesisComposer = function(page) {
         return;
       question = undefined;
       unanswered = sent;
-      say('No answer yet. Look at the saved objectives before you send this again.', true);
+      say(sent.local ? 'Staging is unconfirmed. Check the conversation before trying again.' : 'No answer yet. Look at the saved objectives before you send this again.', true);
     }, answerWait);
-    say('Sending…');
+    say();
     post({
-      type: 'submit', ...details, project: sent.project, requestId: sent.requestId, text,
-      attachment: attachment && { path: attachment.path, project: attachment.project, sha256: attachment.sha256 }
+      type: 'submit', ...details, project: sent.project, requestId: sent.requestId, text: outgoing,
+      attachment: attachment && { path: attachment.path, project: attachment.project, sha256: attachment.sha256 }, ...reviewed ? { reviewed } : {}
     });
   }
 
   function submitted(reply) {
-    if (unanswered && reply.requestId === unanswered.requestId) {
-      // The answer came after all. What is in the field may be newer, so it stays.
-      unanswered = undefined;
-      return say(reply.accepted ? 'The earlier message arrived. Open its objective to read the answer.' : reply.message, !reply.accepted);
-    }
-    if (!question || reply.requestId !== question.requestId)
+    const late = unanswered && reply.requestId === unanswered.requestId;
+    const sent = late ? unanswered : question;
+    if (!sent || reply.requestId !== sent.requestId)
       return;
-    const sent = question;
     clearTimeout(sent.timer);
-    question = undefined;
-    if (reply.accepted) {
-      if (field().value === sent.text && project() === sent.project) {
-        field().value = '';
-        changed();
-      }
+    if (late)
+      unanswered = undefined;
+    else
+      question = undefined;
+    if (reply.accepted && project() === sent.project && revision === sent.revision &&
+        field().value === sent.text && attachment === sent.attachment) {
+      field().value = '';
       attachment = undefined;
       drawAttachment();
+      predict();
+      changed();
     }
-    say(reply.message, !reply.accepted);
+    if (reply.accepted) {
+      asWritten = undefined;
+      // What went along is never sent a second time. Files added since stay.
+      if (sent.files)
+        refs.clear(sent.files);
+    } else if (sent.files && reply.message) {
+      refs.error(reply.message);
+      return say();
+    }
+    say(late && reply.accepted ? 'The earlier message arrived. Open its objective to read the answer.' : reply.message, !reply.accepted);
   }
 
   // ---------- Parts ----------
@@ -152,8 +204,8 @@ window.moesisComposer = function(page) {
   function place() {
     if (!menu)
       return;
-    const anchor = menu.anchor.getBoundingClientRect();
-    const width = Math.min(menu.kind === 'actions' ? 190 : 420, window.innerWidth - 16);
+    const anchor = (menu.anchor.getClientRects?.().length === 0 ? field() : menu.anchor).getBoundingClientRect();
+    const width = Math.min(menu.kind === 'actions' ? 300 : 420, window.innerWidth - 16);
     menu.panel.style.width = `${width}px`;
     menu.panel.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))}px`;
     menu.panel.style.bottom = `${Math.max(8, window.innerHeight - anchor.top + 6)}px`;
@@ -219,10 +271,13 @@ window.moesisComposer = function(page) {
     const asked = menu;
     asked.ticket = ++sequence;
     asked.loading = true;
+    // Rows of an older query stay in view and cannot be chosen until the new ones arrive.
+    asked.list.classList.toggle('stale', asked.kind === 'file');
     if (!asked.list.childElementCount)
       asked.status.textContent = asked.kind === 'permission' ? 'Asking your agent…' : 'Loading…';
     clearTimeout(asked.timer);
     asked.timer = setTimeout(() => {
+      asked.entered = false;
       asked.loading = false;
       asked.status.textContent = 'No reply. Close this list and open it again.';
     }, asked.kind === 'permission' ? agentWait : listWait);
@@ -246,9 +301,11 @@ window.moesisComposer = function(page) {
     if (item.path === undefined)
       return row({ role: 'option', label: item.label, detail: item.detail, disabled: !item.available, selected: item.selected, run: () => ask(item.id) });
     const name = item.path.slice(item.path.lastIndexOf('/') + 1);
+    // The list shows the separator that the developer types.
+    const separator = menu.separator ?? '/';
     const option = row({
-      role: 'option', icon: item.kind, label: item.self ? `Use ${name}/` : item.kind === 'folder' ? `${name}/` : name,
-      detail: item.path.includes('/') && !item.self ? item.path.slice(0, item.path.lastIndexOf('/')) : undefined, run: () => mention(item)
+      role: 'option', icon: item.kind, label: item.self ? `Use ${name}${separator}` : item.kind === 'folder' ? `${name}${separator}` : name,
+      detail: item.path.includes('/') && !item.self ? item.path.slice(0, item.path.lastIndexOf('/')).replaceAll('/', separator) : undefined, run: () => mention(item)
     });
     if (item.kind !== 'folder')
       option.dataset.path = item.path;
@@ -268,6 +325,20 @@ window.moesisComposer = function(page) {
       group.setAttribute('role', 'group');
       group.setAttribute('aria-label', name);
       heading.setAttribute('aria-hidden', 'true');
+      // The page on which the rows of this group are set up is one press away.
+      const page = { 'Coding agents': 'agents', 'Your providers': 'providers' }[name];
+      if (page) {
+        const settings = element('button', 'composer-gear');
+        settings.type = 'button';
+        settings.title = name === 'Coding agents' ? 'Set up coding agents' : 'Set up providers, models and reasoning';
+        settings.setAttribute('aria-label', settings.title);
+        settings.append(glyph('gear'));
+        settings.addEventListener('click', () => palette(page));
+        const line = element('div', 'composer-heading-line');
+        line.append(heading, settings);
+        group.append(line, ...rows);
+        return group;
+      }
       group.append(heading, ...rows);
       return group;
     }).flat();
@@ -276,12 +347,19 @@ window.moesisComposer = function(page) {
   function listed(items) {
     const { kind, list } = menu;
     const rows = grouped(items, listedRow);
+    // After an @, Alphanso can be named like a file. Such a message stays on this computer.
+    if (kind === 'file' && ['alphanso', 'moesis'].some(name => name.startsWith(menu.query.trim().toLowerCase()))) {
+      const direct = row({ role: 'option', label: '@alphanso', detail: 'Alphanso answers on this computer. No agent gets this message.', run: () => mention({ kind: 'file', path: 'alphanso' }) });
+      direct.addEventListener('mousedown', event => event.preventDefault());
+      rows.unshift(direct);
+    }
     if (kind === 'profile' && !menu.query.trim()) {
       if (!items.some(item => item.group === 'Coding agents' || item.group === 'Your providers'))
         menu.status.textContent = 'No agent or provider is set up on this computer.';
-      rows.push(...grouped([{ group: 'More', label: 'Add a coding agent', detail: 'Name the command that starts it, or import a team profile.' }], item => row({ role: 'option', ...item, run: () => palette('agents') })), row({ role: 'option', label: 'Your providers', detail: 'Use a model with your own key, or a server on this computer.', run: () => palette('providers') }));
+      rows.push(...grouped([{ group: 'More', label: 'Add a coding agent', detail: 'Name the command that starts it.' }], item => row({ role: 'option', ...item, run: () => palette('agents') })), row({ role: 'option', label: 'Your providers', detail: 'Use a model with your own key, or a server on this computer.', run: () => palette('providers') }));
     }
     list.replaceChildren(...rows);
+    list.classList.remove('stale');
     menu.options = [...list.querySelectorAll('[role="option"]')].filter(option => !option.disabled);
     if (items.length)
       menu.status.textContent = '';
@@ -304,7 +382,11 @@ window.moesisComposer = function(page) {
         attachment = { ...reply.file, project: asked.project };
         drawAttachment();
       }
-      say(reply.error, Boolean(reply.error));
+      // A file from outside the project cannot be attached by its path. It is read like one that was pasted.
+      if (reply.outside)
+        void refs.add([new File([Uint8Array.from(atob(reply.outside.data), character => character.charCodeAt(0))], reply.outside.name)]);
+      refs.error(reply.error);
+      say();
       field().focus({ preventScroll: true });
       return;
     }
@@ -325,10 +407,10 @@ window.moesisComposer = function(page) {
 
   /** Handles the Enter that was pressed while the list of files was still on its way, unless the text changed since. */
   function enterAgain() {
-    const { anchor, text } = menu;
+    const { anchor, entered, text } = menu;
     menu.entered = false;
     if (anchor.value === text && document.activeElement === anchor)
-      anchor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }));
+      anchor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: entered === 'Tab' ? 'Tab' : 'Enter' }));
   }
 
   // ---------- Commands ----------
@@ -338,13 +420,14 @@ window.moesisComposer = function(page) {
   }
 
   const commands = [
-    { group: 'Message', label: 'Attach a file', run: attach },
+    { group: 'Message', label: 'Import a reference', detail: 'A document, picture or file from this computer.', run: importReference },
+    { group: 'Message', label: 'Attach project file', detail: 'A saved file of this project.', run: attach },
     { group: 'Message', label: 'Mention a file', run: startMention },
     { group: 'Message', label: 'New objective', detail: 'Opens its own tab with its own conversation.', run: () => palette('objective') },
     { group: 'Agent', label: 'Choose who answers', run: () => control('profile') },
     { group: 'Agent', label: 'Permissions', detail: 'The modes of your agent, and what Alphanso may run.', run: () => control('permission') },
     ...page.terminal ? [{ group: 'Agent', label: 'Open the agent in a terminal', detail: 'Sign in or use it there. Moesis sends nothing.', run: page.terminal }] : [],
-    { group: 'Agent', label: 'Coding agents and team profiles', run: () => palette('agents') },
+    { group: 'Agent', label: 'Coding agents', run: () => palette('agents') },
     { group: 'Agent', label: 'Your providers, models and work profiles', run: () => palette('providers') },
     { group: 'Project', label: 'Project map', run: () => palette('project') },
     { group: 'Project', label: 'Project builder', detail: 'Plan steps for agents and tasks across your projects.', run: () => palette('builder') },
@@ -360,7 +443,7 @@ window.moesisComposer = function(page) {
   function drawCommands() {
     const { kind, list, query, text } = menu;
     const needle = query.trim().toLowerCase();
-    const shown = commands.filter(item => `${item.group} ${item.label}`.toLowerCase().includes(needle));
+    const shown = [...commands.filter(item => item.label !== 'Usage and cost' || page.costs?.()), ...page.extras?.() ?? []].filter(item => `${item.group} ${item.label}`.toLowerCase().includes(needle));
     menu.options = [];
     list.replaceChildren(...grouped(shown, item => {
       const option = row({
@@ -423,12 +506,20 @@ window.moesisComposer = function(page) {
     }
     build('actions', button, 'Add to the message');
     menu.options = [
-      row({ role: 'menuitem', icon: 'attach', label: attachment ? 'Attach another file' : 'Attach file', run: attach }),
-      row({ role: 'menuitem', icon: 'mention', label: 'Mention file', run: startMention })
+      row({ role: 'menuitem', icon: 'attach', label: 'Import a reference', detail: 'A document, picture or file from this computer', run: importReference }),
+      row({ role: 'menuitem', icon: 'file', label: attachment ? 'Replace project file' : 'Attach project file', detail: 'A saved file of this project', run: attach }),
+      row({ role: 'menuitem', icon: 'mention', label: 'Mention file', run: startMention }),
+      row({ role: 'menuitem', icon: 'file', label: 'Guide · Import a reference', run: () => palette('referenceGuide') }),
+      row({ role: 'menuitem', icon: 'picture', label: 'Guide · Adapt a screenshot', run: () => palette('visualGuide') })
     ];
     menu.list.append(...menu.options);
     place();
     menu.options[0].focus({ preventScroll: true });
+  }
+
+  function importReference() {
+    close();
+    refs.choose();
   }
 
   function attach() {
@@ -453,26 +544,53 @@ window.moesisComposer = function(page) {
   }
 
   /** Follows what is typed: an @ opens the list of files above the text, and everything after it narrows the list. */
+  let serial = 0, previewTimer, pendingDraft, previewResult;
+  function predict() {
+    const ticket = ++serial;
+    const identity = project();
+    clearTimeout(previewTimer);
+    pendingDraft = field()?.value ?? '';
+    displayPreview();
+    if (identity && pendingDraft.trim())
+      previewTimer = setTimeout(() => post({ type: 'contextPreview', serial: ticket, project: identity, text: pendingDraft }), 320);
+  }
+
+  function displayPreview(message) {
+    if (message && (serial !== message.serial || project() !== message.project || field()?.value !== pendingDraft))
+      return;
+    previewResult = message;
+    const target = document.getElementById('context-preview');
+    if (!target)
+      return;
+    const rows = message?.sources ?? [];
+    target.hidden = !rows.length;
+    const details = rows.map(item => item.path + ':' + item.line + ' · ' + item.reason);
+    target.textContent = rows.length ? (message.local ? 'Can answer locally' : message.scope) + ' · ' + rows[0].path + ':' + rows[0].line + (rows.length > 1 ? ' +' + (rows.length - 1) : '') : '';
+    target.title = details.join('\n');
+    target.setAttribute('aria-label', target.textContent + ' ' + target.title);
+  }
+
   function typed() {
-    if (!question && message)
+    revision++;
+    predict();
+    if (!question && message && !warning)
       say();
     if (slash())
       return;
     const input = field();
     const end = input.selectionEnd;
-    const match = input.selectionStart === end && /(?:^|\s)@([^\s@]{0,200})$/.exec(input.value.slice(0, end));
+    const match = mentions.current(input.value, input.selectionStart, end);
     if (!match || !project()) {
       dismissed = undefined;
       if (menu?.kind === 'file')
         close();
       return;
     }
-    const start = end - match[1].length - 1;
-    if (dismissed === start)
+    if (dismissed === match.start)
       return;
     if (menu?.kind !== 'file')
       build('file', input, 'Project files and folders');
-    Object.assign(menu, { end, entered: false, query: match[1], start, text: input.value });
+    Object.assign(menu, { ...match, entered: false, text: input.value });
     place();
     ask();
   }
@@ -480,11 +598,16 @@ window.moesisComposer = function(page) {
   // A folder opens to what it holds; a file, or "Use" for the folder itself, completes the mention.
   function mention(item) {
     const input = field();
-    const { end, start, text } = menu;
-    if (input.value !== text)
+    const { text } = menu;
+    // A row of an older list is not the answer to what is typed now.
+    if (menu.loading)
+      return;
+    if (input.value !== text || input.selectionStart !== menu.end || input.selectionEnd !== menu.end)
       return close();
-    const opens = item.kind === 'folder' && !item.self;
-    const next = `@${item.path}${item.kind === 'folder' ? '/' : ''}${opens ? '' : ' '}`;
+    const picked = mentions.complete(text, menu, item);
+    if (!picked)
+      return close();
+    const { open: opens, replacement: next, start, stop: end } = picked;
     if (text.length - (end - start) + next.length > maximumText) {
       menu.status.textContent = 'Shorten the message before you add this file.';
       return;
@@ -534,6 +657,13 @@ window.moesisComposer = function(page) {
       event.preventDefault();
       return true;
     }
+    // The cursor left the mention: the list no longer belongs to what is typed, so the key chooses nothing.
+    if (kind === 'file' && !event.shiftKey && (event.key === 'Enter' || event.key === 'Tab') &&
+        (menu.anchor.selectionStart !== menu.end || menu.anchor.selectionEnd !== menu.end || menu.anchor.value !== menu.text)) {
+      event.preventDefault();
+      close();
+      return true;
+    }
     if (!inText || event.shiftKey || event.key !== 'Enter' && event.key !== 'Tab')
       return false;
     if (kind === 'slash' && !options.length) {
@@ -541,18 +671,24 @@ window.moesisComposer = function(page) {
       return true;
     }
     if (!menu.loading && !options.length) {
+      // A path that was begun and matches nothing is not sent by accident.
+      if (kind === 'file' && (menu.query.includes('/') || menu.quote)) {
+        event.preventDefault();
+        menu.status.textContent = 'No file or folder of this project matches. Change the path, or press Escape to leave it as text.';
+        return true;
+      }
       close();
       return false;
     }
     // A file that is already written in full has nothing left to choose: Enter sends the message.
-    if (!menu.loading && event.key === 'Enter' && options[menu.active].dataset.path === menu.query) {
+    if (!menu.loading && !menu.quote && event.key === 'Enter' && options[menu.active].dataset.path === menu.query) {
       close();
       return false;
     }
     // While a newer list is on its way nothing is chosen. Enter takes effect when that list arrives.
     event.preventDefault();
     if (menu.loading)
-      menu.entered = event.key === 'Enter';
+      menu.entered = event.key;
     else
       options[menu.active].click();
     return true;
@@ -560,13 +696,17 @@ window.moesisComposer = function(page) {
 
   /** Call after every new model: what belonged to another project is put away. */
   function sync() {
+    refs.sync();
     if (project() === scope) {
+      if (previewResult)
+        displayPreview(previewResult);
       place();
       return;
     }
     scope = project();
+    predict();
     clearTimeout(question?.timer);
-    attachment = attaching = dismissed = question = unanswered = undefined;
+    asWritten = attachment = attaching = dismissed = question = unanswered = warnedAbout = undefined;
     message = '';
     warning = false;
     close();
@@ -592,6 +732,15 @@ window.moesisComposer = function(page) {
     get menuOpen() {
       return Boolean(menu);
     },
+    get staging() {
+      return Boolean(question?.local);
+    },
+    get revision() {
+      return revision;
+    },
+    get pending() {
+      return question?.text;
+    },
     get busy() {
       return Boolean(question);
     },
@@ -601,6 +750,10 @@ window.moesisComposer = function(page) {
     get warning() {
       return warning;
     },
-    attach, close, key, open, place, send, sync, typed
+    /** How many files go along with the next message. */
+    get files() {
+      return refs.count;
+    },
+    attach, close, displayPreview, error: refs.error, key, open, place, predict, send, sync, typed
   };
 };

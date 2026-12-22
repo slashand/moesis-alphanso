@@ -1,8 +1,8 @@
 {
   "name": "moesis",
   "displayName": "Moesis",
-  "description": "Follow agent runs, trace changes to tests and edit suggested follow-ups in VS Code with local project context from Alphanso.",
-  "version": "26.1219.3",
+  "description": "Start Free local development with your own coding agent or provider and project context from Alphanso. No Moesis account required.",
+  "version": "26.1222.2",
   "publisher": "slashand",
   "preview": true,
   "pricing": "Free",
@@ -92,7 +92,8 @@
       },
       {
         "command": "moesis.usage.open",
-        "title": "Moesis: Open Usage and Cost"
+        "title": "Moesis: Open Usage and Cost",
+        "enablement": "moesis.costAnalysis"
       },
       {
         "command": "moesis.storage",
@@ -280,6 +281,7 @@
         }
       ],
       "commandPalette": [
+        { "command": "moesis.usage.open", "when": "moesis.costAnalysis" },
         {
           "command": "moesis.openCodeGraph",
           "when": "false"
@@ -293,6 +295,22 @@
     "configuration": {
       "title": "Moesis",
       "properties": {
+        "moesis.context.reviewExcerpts": {
+          "type": "boolean", "default": false, "scope": "application",
+          "description": "In Discuss, offer to review shorter excerpts of previously attached saved tables for specific numbered records. Keep the full history by default."
+        },
+        "moesis.progress.quietSeconds": {
+          "type": "integer", "minimum": 1, "default": 30, "scope": "window",
+          "description": "Seconds without a new result before Alphanso shows an advisory."
+        },
+        "moesis.progress.identicalReads": {
+          "type": "integer", "minimum": 2, "default": 3, "scope": "window",
+          "description": "Identical successful reads before Alphanso offers the earlier result."
+        },
+        "moesis.progress.stopSeconds": {
+          "type": "integer", "minimum": 1, "default": 8, "scope": "window",
+          "description": "Seconds before a pending Stop is shown as unconfirmed."
+        },
         "moesis.storage.moesisHome": {
           "type": "string",
           "default": "",
@@ -339,8 +357,8 @@
         "steps": [
           {
             "id": "sign-in",
-            "title": "Open your project and sign in",
-            "description": "Moesis reads the open folder by itself. You can explore the map without an account. To start work, choose **Sign in** at the top of the sidebar and compare the code in your browser.\n[Open the sidebar](command:moesis.openSidebar)\n[Read: your first run](command:moesis.guide.open?%5B%22first-run%22%5D)",
+            "title": "What would you like to work on?",
+            "description": "Start working immediately with your own coding agent or model provider. No Moesis account is required for Free local development. Sign in when you want account-connected features or a paid plan.\n[Open the sidebar](command:moesis.openSidebar)\n[Read: your first run](command:moesis.guide.open?%5B%22first-run%22%5D)",
             "media": {
               "markdown": "guide/moesis-sidebar.md"
             },

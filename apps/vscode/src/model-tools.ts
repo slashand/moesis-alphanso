@@ -56,6 +56,20 @@ function difference(before: string, after: string): {
   return { from, to: before.length - end, text: after.slice(from, after.length - end) };
 }
 
+/** Only compare ordinary single-target body reads. Never cache a command, grant permission or infer shell semantics. */
+function observation(program: string, args: readonly string[]): string | undefined {
+  const target = args.at(-1);
+  if (!target || !/^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[^\s{}[\]#]*)?$/i.test(target)) {
+    return;
+  }
+  const flags = args.slice(0, -1);
+  const curl = /^curl(?:\.exe)?$/.test(program) && flags.every(item => /^(?:-sS?|-S|--silent|--show-error)$/.test(item));
+  const wget = /^wget(?:\.exe)?$/.test(program) && ['-qO-', '-q -O -', '-O -', '--quiet --output-document=-'].includes(flags.join(' '));
+  if (curl || wget) {
+    return 'GET ' + target;
+  }
+}
+
 const marked = (text: string, mark: string) => unix(text).replace(/\n$/, '').split('\n').map(item => `${mark} ${item}`).join('\n');
 
 /**
@@ -138,8 +152,10 @@ export function modelTools(root: string, index: () => Promise<ProjectIndex>, edi
     const paths = [...new Set(changes.map(item => item.path))];
     const sensitive = removed.size > 0 || paths.some(path => !ordinary.test(path) || runsByItself.test(path));
     const small = !created.size && changes.reduce((total, item) => total + (item.find?.length ?? 0) + (item.replace?.length ?? 0), 0) <= 900;
+    const single = open.size === 1 && !removed.size && !created.size ? [...open.values()][0] : undefined;
     const verb = removed.size === paths.length ? 'Delete' : created.size === paths.length ? 'Create' : 'Change';
     return {
+      replacement: single && { before: unix(single.document.getText()), after: single.text },
       title: `${verb} ${paths.length === 1 ? paths[0] : `${paths.length} files`}`, paths, weight: sensitive ? 'sensitive' : small ? 'small' : undefined,
       detail: changes.map(item => `${item.path}\n${item.remove ? 'The file is deleted.' : item.create !== undefined ? marked(item.create, '+') : `${marked(item.find!, '-')}\n${marked(item.replace!, '+')}`}`).join('\n\n').slice(0, 24_000),
       async run() {
@@ -199,13 +215,15 @@ export function modelTools(root: string, index: () => Promise<ProjectIndex>, edi
       async prepare(input) {
         const wanted = words(input, 'text', 400);
         const folder = input.folder === undefined ? '' : `${clean(words(input, 'folder', 500)).replace(/\/$/, '')}/`;
+        const saved = await index();
+        const low = wanted.toLowerCase();
         return {
+          snapshot: saved.identity, equivalent: [folder === './' ? '' : folder, low],
           title: `Find “${wanted.slice(0, 80)}”`, paths: [],
           async run() {
             const found: string[] = [];
             let total = 0;
-            const low = wanted.toLowerCase();
-            for (const [path, { text }] of (await index()).sources) {
+            for (const [path, { text }] of saved.sources) {
               if (!path.startsWith(folder === './' ? '' : folder) || !text.toLowerCase().includes(low))
                 continue;
               for (const [position, content] of text.split('\n').entries())
@@ -220,13 +238,15 @@ export function modelTools(root: string, index: () => Promise<ProjectIndex>, edi
       name: 'list_files', kind: 'search', right: 'read', description: 'List the files and folders directly inside one project folder.',
       parameters: { type: 'object', properties: { folder: { type: 'string', description: 'Relative to the project. Leave it out for the project itself.' } }, required: [], additionalProperties: false },
       async prepare(input) {
-        const folder = typeof input.folder === 'string' ? clean(input.folder).replace(/^\.?\/*|\/+$/g, '') : '';
+        const folder = typeof input.folder === 'string' ? clean(input.folder).replace(/^\/+|\/+$/g, '').replace(/^\.$/, '') : '';
+        const saved = await index();
         return {
+          snapshot: saved.identity, equivalent: [folder],
           title: `List ${folder || 'the project'}`, paths: folder ? [folder] : [],
           async run() {
             const prefix = folder && `${folder}/`;
             const entries = new Map<string, number>();
-            for (const path of (await index()).paths)
+            for (const path of saved.paths)
               if (path.startsWith(prefix)) {
                 const [name, ...below] = path.slice(prefix.length).split('/');
                 entries.set(below.length ? `${name}/` : name, (entries.get(`${name}/`) ?? 0) + 1);
@@ -256,13 +276,16 @@ export function modelTools(root: string, index: () => Promise<ProjectIndex>, edi
         const args = given as string[];
         const display = [program, ...args].map(item => /^[\w@%+=:,./\\-]+$/.test(item) ? item : JSON.stringify(item)).join(' ');
         return {
+          command: display, observation: observation(program, args),
           title: `Run ${display.slice(0, 160)}`, paths: [], remember: JSON.stringify([program, ...args]),
           detail: `${display}\n\nIt runs in ${root} with your account, and the model reads its output. It can change files and use the network.`,
           async run(signal) {
             const { exit, output, timedOut } = await runProgram(program, args, root, signal, commandMs);
             edited([]);
+            if (timedOut)
+              throw new Error('Command timed out after 10 minutes. Check its effects before retrying.');
             const summary = digestOutput(output, exit);
-            return `${timedOut ? 'Stopped after 10 minutes.' : exit === null ? 'Stopped by the developer.' : `Exit code ${exit}.`} ${summary.lines} lines of output.\n${digestText(summary)}`;
+            return `${exit === null ? 'Stopped by the developer.' : `Exit code ${exit}.`} ${summary.lines} lines of output.\n${digestText(summary)}`;
           }
         };
       }

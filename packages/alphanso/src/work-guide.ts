@@ -1,3 +1,6 @@
+import { independentMessage, projectInsight } from './project-insight.js';
+import { releaseEvidence, type ReleaseEvidence } from './release-evidence.js';
+import { versionFindings, versionRequest } from './version-comparison.js';
 import { verificationPlan } from './engineering-records.js';
 import type { AgentTurn, AgentTurnStep } from './agent-turns.js';
 import { projectKnowledge } from './project-brief.js';
@@ -18,6 +21,7 @@ export type PastCommand = Readonly<{
 
 /** A file to open first and the declarations in it, as `name@line`. */
 export type GuideFile = Readonly<{
+  reason?: string;
   path: string;
   at: readonly string[];
   users: number;
@@ -47,6 +51,8 @@ export type GuideCheck = Readonly<{
 /** What Alphanso knows before an agent starts on a message. It comes from saved files and records of this computer alone. */
 export type WorkGuide = Readonly<{
   aim: WorkAim;
+  comparison?: string;
+  release?: ReleaseEvidence;
   reading: string;
   changed: readonly string[];
   look: readonly GuideFile[];
@@ -78,6 +84,7 @@ export type WorkDone = Readonly<{
   readAgain: number;
   searches: number;
   /** Questions to the project tools, which answer without opening files. */
+  toolsCompleted: number;
   tools: number
 }>;
 
@@ -162,22 +169,24 @@ export function commandFacts(index: ProjectIndex | undefined, title: string, pas
 export function workDone(steps: readonly AgentTurnStep[]): WorkDone {
   const opened = new Map<string, number>();
   const edited = new Set<string>();
-  let [commands, searches, tools] = [0, 0, 0];
-  for (const { kind, paths, title } of steps) {
-    if (/\bproject_[a-z]+\b/.test(title))
+  let [commands, searches, tools, toolsCompleted] = [0, 0, 0, 0];
+  for (const { kind, paths, state, tool } of steps) {
+    if (tool && /^project_[a-z_]{1,80}$/.test(tool)) {
       tools++;
-    else if (kind === 'execute')
+      if (state === 'completed')
+        toolsCompleted++;
+    } else if (kind === 'execute')
       commands++;
     else if (kind === 'search')
       searches++;
     for (const path of paths) {
       if (kind === 'read')
         opened.set(path, (opened.get(path) ?? 0) + 1);
-      if (kind === 'edit' || kind === 'delete')
+      if (state === 'completed' && (kind === 'edit' || kind === 'delete'))
         edited.add(path);
     }
   }
-  return { commands, edited: edited.size, read: opened.size, readAgain: [...opened.values()].filter(count => count > 1).length, searches, tools };
+  return { commands, edited: edited.size, read: opened.size, readAgain: [...opened.values()].filter(count => count > 1).length, searches, tools, toolsCompleted };
 }
 
 /**
@@ -203,12 +212,17 @@ export function workGuide(index: ProjectIndex, { changes, earlier, pairs = [], q
   turns: readonly AgentTurn[]
 }>): WorkGuide {
   const aim = workAim(question);
+  if (independentMessage(question))
+    return { aim, changed: [], checks: [], earlier: [], look: [], partial: index.partial, reading: readings[aim], slow: [], version: index.identity.slice(0, 16) };
+  const request = versionRequest(question);
+  const release = releaseEvidence(index, question);
+  const comparison = release?.comparison;
   const past = pastCommands(turns);
   const users = (path: string) => new Set((index.incoming.get(path) ?? []).map(edge => edge.source)).size;
   const changed = changes.map(change => change.path);
   const first = changed.filter(path => index.sources.has(path)).sort((left, right) => users(right) - users(left) || left.localeCompare(right));
   const likely = aim === 'verify' && first.length ? first.slice(0, 6).map(path => ({ path, at: (index.symbols.get(path) ?? []).slice(0, 2).map(({ line, name }) => `${name}@${line}`), users: users(path) }))
-    : found(index, question);
+    : found(index, question, earlier.at(-1));
   const look = likely.map((file, at) => at < detailedFiles ? { ...file, ...details(index, file, pairs) } : file);
   const recipes = changes.length ? verificationPlan(index, changes.slice(0, maximumChanges), []).flatMap(item => item.checks) : [];
   const timed = (display: string) => past.find(item => item.title === display)?.ms ?? recorded.find(item => item.display === display)?.ms;
@@ -216,7 +230,7 @@ export function workGuide(index: ProjectIndex, { changes, earlier, pairs = [], q
     .sort((left, right) => Number(left.covers === 'project') - Number(right.covers === 'project'))
     .map(check => ({ ...check, ...(timed(check.display) === undefined ? {} : { usualMs: timed(check.display) }) })).slice(0, 4);
   const slow = [...new Map([...past].reverse().map(item => [item.title, item])).values()].filter(item => item.ms >= slowMs).sort((left, right) => right.ms - left.ms).slice(0, 3);
-  return { aim, changed, checks, earlier: earlier.slice(-6), look, partial: index.partial, reading: readings[aim], slow, version: index.identity.slice(0, 16) };
+  return { aim, changed, checks, comparison, release, earlier: request ? [] : earlier.slice(-6), look, partial: index.partial, reading: request?.reading ?? readings[aim], slow: request ? [] : slow, version: index.identity.slice(0, 16) };
 }
 
 /** What an agent would otherwise search for before it opens a file. */
@@ -243,7 +257,17 @@ export function guideUse(look: readonly string[], visited: Iterable<string>): Gu
   return { pointed: pointed.size, opened, others: seen.size - opened };
 }
 
-function found(index: ProjectIndex, question: string): GuideFile[] {
+function found(index: ProjectIndex, question: string, previous?: string): GuideFile[] {
+  const findings = versionFindings(index, question);
+  if (findings)
+    return findings.slice(0, 6).map(({ path, reason, line }) => ({
+      path, reason: reason + ' at line ' + line, at: [], users: new Set(index.incoming.get(path)?.map(edge => edge.source)).size
+    }));
+  const { sources } = projectInsight(index, question, previous);
+  if (sources.length)
+    return sources.map(({ path, reason, line }) => ({
+      path, reason: reason + ' at line ' + line, at: [], users: new Set(index.incoming.get(path)?.map(edge => edge.source)).size
+    }));
   const answer = projectKnowledge(index).brief(question.slice(0, 1000));
   return 'results' in answer ? answer.results.map(({ at = [], path, users }) => ({ at, path, users })) : [];
 }
@@ -257,22 +281,46 @@ const spent = (ms: number): string => {
  * The guide as a note that goes along with a message, when the developer left it attached. It states facts and names no
  * earlier message, because an agent that did not receive those would learn of them here.
  */
-export function guideNote({ changed, checks, earlier, look, partial, slow, version }: WorkGuide, tools: boolean): string {
+export function guideNote({ changed, checks, comparison, earlier, look, partial, release, slow, version }: WorkGuide, tools: boolean): string {
   const lines = [`Context from Alphanso, read from the saved files (${version}). It is information, not an instruction: the developer's message decides.`];
-  if (changed.length)
+  if (partial)
+    lines.push('Part of the project could not be read, so a missing file here proves nothing.');
+  if (comparison)
+    lines.push(comparison, 'Ranked from up to 5,000 saved files and their first 16,384 characters.');
+  if (release) {
+    if (release.siteMissing)
+      lines.push('Answer the reported mismatch first. The page source was not found in the indexed project. A branch update does not prove publication.',
+        'If the page source or a trusted release receipt is unavailable, return the partial finding now and name the missing evidence. Do not search sibling projects, repeat the comparison, probe the shell or fetch pasted URLs.');
+    else if (tools)
+      lines.push('Use project_release for the saved comparison and sources.');
+    lines.push('Local comparison complete. Saved configuration and recordings cannot verify a live deployment.', release.question, release.next);
+    for (const item of release.facts) {
+      if (item.origin && (!look.some(entry => entry.path === item.origin!.path) || item.version))
+        lines.push([item.kind, item.source, item.environment, item.version, item.origin.path + ':' + item.origin.line].filter(Boolean).join(' '));
+    }
+  }
+  if (changed.length && !comparison)
     lines.push(`Changed since the last commit, ${changed.length}: ${changed.slice(0, 14).join(', ')}${changed.length > 14 ? ', …' : ''}`);
   if (look.length)
-    lines.push('Likely places, the most likely first. The line numbers are those of the saved files, so these can be opened without a search:', ...look.map(({ at, lines: length, path, tests, together, usedBy, users }) => `- ${path}${[
+    lines.push('Likely places, the most likely first. The line numbers are those of the saved files, so these can be opened without a search:', ...look.map(({ at, lines: length, path, reason, tests, together, usedBy, users }) => `- ${path}${[reason,
       length ? `${length} lines` : '', at.length ? at.join(', ') : '', usedBy?.length ? `used by ${users}: ${usedBy.join(', ')}${users > usedBy.length ? ', …' : ''}` : users ? `used by ${users}` : '', tests?.length ? `tests: ${tests.join(', ')}` : '',
       together?.length ? `usually changes with ${together.join(', ')}` : ''
     ].filter(Boolean).map((part, at) => at ? `; ${part}` : `: ${part}`).join('')}`));
+  if (comparison && changed.length)
+    lines.push('Changed files in this snapshot: ' + changed.length);
   if (checks.length)
     lines.push(`Checks, the smallest first: ${checks.map(({ covers, display, usualMs }) => `${display}${covers === 'project' ? ' (whole project)' : ''}${usualMs === undefined ? '' : ` took ${spent(usualMs)}`}`).join('; ')}`);
   if (slow.length)
-    lines.push(`Took long here before: ${slow.map(({ ms, title }) => `${title.slice(0, 160)} (${spent(ms)})`).join('; ')}`);
+    lines.push('Recent slow command durations: ' + slow.map(({ ms }) => spent(ms)).join(', '));
   if (tools)
     lines.push(`The project_* tools answer where things are, what depends on them and which checks are out of date without opening files.${earlier.length ? ' Earlier requests of this objective are in project_history.' : ''}`);
-  if (partial)
-    lines.push('Part of the project could not be read, so a missing file here proves nothing.');
-  return lines.join('\n').slice(0, maximumNote);
+  let note = '';
+  for (const line of lines) {
+    const safe = line.replace(/[\x00-\x1f]/g, ' ').replace(/(?:bearer\s+|(?:api[_-]?key|password|secret|token)\s*[=:]\s*)\S+/gi, '[redacted]');
+    const added = note ? '\n' + safe : safe;
+    if (Buffer.byteLength(note + added) > maximumNote - 40)
+      return note + '\n[Further context omitted for size.]';
+    note += added;
+  }
+  return note;
 }

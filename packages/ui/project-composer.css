@@ -42,3 +42,78 @@
 .composer-remove:hover { background: var(--vscode-list-hoverBackground, rgba(127, 127, 127, .18)); }
 .composer-remove:focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: -1px; }
 body.vscode-high-contrast .composer-row.active, body.vscode-high-contrast-light .composer-row.active { outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, currentColor)); outline-offset: -1px; }
+
+.context-summary { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; font-size: .93em; padding: 2px 4px 5px; color: var(--vscode-descriptionForeground, inherit); }
+.context-summary > * { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100%; }
+.context-summary #context-preview { flex: 1 1 10em; }
+.context-summary #jump-question { color: var(--pending); }
+.composer-heading-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.composer-gear { display: inline-grid; place-items: center; width: 24px; height: 22px; margin-inline-end: 4px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--vscode-descriptionForeground, inherit); cursor: pointer; }
+.composer-gear:hover, .composer-gear:focus-visible { color: var(--vscode-foreground, inherit); background: var(--vscode-list-hoverBackground, rgba(127, 127, 127, .18)); }
+.composer-gear:focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: -1px; }
+
+/* What could not be added to a message: a bar on top of the message box, inside its own border. The box keeps the
+   border colour of the page; only the ground of the bar is red. Its text can be selected and copied. */
+.composer-issues { display: grid; min-width: 0; max-height: 40vh; overflow: auto; border-bottom: 1px solid var(--field-border); border-radius: var(--composer-inner-radius, 2px) var(--composer-inner-radius, 2px) 0 0;
+  background: color-mix(in srgb, #e5484d 24%, var(--surface, var(--card, var(--vscode-editor-background, #1e1e1e)))); color: var(--text, var(--vscode-foreground)); }
+.composer-issues[hidden] { display: none; }
+.composer-issue { display: flex; align-items: flex-start; gap: 4px; min-width: 0; padding: 6px 6px 6px 10px; }
+.composer-issue + .composer-issue { border-top: 1px solid color-mix(in srgb, var(--field-border) 70%, transparent); }
+.composer-issue-text { flex: 1 1 auto; min-width: 0; padding: 2px 0; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; cursor: text; user-select: text; -webkit-user-select: text; }
+.composer-issue-text:focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: 2px; }
+.composer-issue-action { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; opacity: .8; cursor: pointer; }
+.composer-issue-action:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
+.composer-issue-action:focus-visible { opacity: 1; outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: -1px; }
+
+/* Files, documents and pictures that go along with the next message. */
+.composer-files { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.composer-files[hidden] { display: none; }
+.composer-file { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; padding: 2px 3px 2px 2px; border: 1px solid var(--field-border); border-radius: 5px; background: var(--glass, transparent); }
+.composer-file.reading { opacity: .7; }
+.composer-file-open { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 1px 4px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.composer-file-open:disabled { cursor: default; }
+.composer-file-open:hover:not(:disabled) { background: var(--vscode-list-hoverBackground, rgba(127, 127, 127, .18)); }
+.composer-file-open:focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: 1px; }
+.composer-file-open strong { min-width: 0; max-width: 16em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.composer-file-thumb { flex: none; width: 22px; height: 22px; border-radius: 3px; object-fit: cover; }
+.composer-file-detail { flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: .9em; white-space: normal; overflow-wrap: anywhere; }
+.composer-rows.stale { opacity: .55; }
+
+/* What goes along from one file, opened from its chip. */
+.composer-review[open] { position: fixed; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; width: min(600px, calc(100vw - 16px)); height: fit-content; max-height: 94dvh; margin: auto; padding: clamp(10px, 3vw, 18px); overflow: auto;
+  border: 1px solid var(--field-border); border-radius: 8px; background: var(--surface, var(--ground, var(--vscode-editorWidget-background, #1f1f1f))); color: var(--text, var(--vscode-foreground)); font: inherit; box-shadow: 0 20px 60px rgba(0, 0, 0, .45); }
+.composer-review::backdrop { background: rgba(4, 8, 16, .66); }
+.composer-review > * { flex-shrink: 0; min-width: 0; }
+.composer-review [hidden] { display: none; }
+.composer-review-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.composer-review > .composer-review-row:last-child { position: sticky; bottom: 0; background: inherit; padding-block: 6px; border-top: 1px solid var(--field-border); }
+.composer-review[open] { scroll-padding-bottom: 5em; }
+@media (max-height: 360px) {
+  .composer-review > .composer-review-row:last-child { position: static; }
+}
+.composer-review-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 1.05em; }
+.composer-review-note, .composer-review-count { margin: 0; color: var(--muted); font-size: .92em; overflow-wrap: anywhere; }
+.composer-review-count { margin-inline-end: auto; }
+.composer-review-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.composer-design { min-width: 0; overflow-wrap: anywhere; }
+.composer-design summary { cursor: pointer; }
+.composer-design > :not(summary, [hidden], :empty) { margin-block-start: 8px; }
+.composer-design .composer-review-text:not([hidden]) { display: block; margin-block-start: 8px; }
+.composer-design summary:focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); }
+.composer-review-picture { display: block; justify-self: center; max-width: 100%; max-height: 36dvh; width: auto; height: auto; border-radius: 4px; cursor: crosshair; touch-action: none; }
+.composer-review-choice, .composer-review-text { box-sizing: border-box; padding: 6px; border: 1px solid var(--field-border); border-radius: 3px; background: var(--vscode-input-background, transparent); color: var(--vscode-input-foreground, inherit); font: inherit; }
+.composer-review-choice { flex: 1 1 12em; min-width: 0; }
+.composer-review-text { width: 100%; height: clamp(104px, 22vh, 240px); resize: vertical; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family, monospace); font-size: .92em; line-height: 1.5; }
+.composer-review-text.source { height: 130px; }
+.composer-review-text:focus, .composer-review-choice:focus { outline: none; border-color: var(--vscode-focusBorder, currentColor); }
+.composer-review-option { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
+.composer-review-option input { flex: none; width: 16px; height: 16px; margin: 0; }
+.composer-review-warning { margin: 0; color: var(--vscode-errorForeground, #f48771); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.composer-review-warning:empty { display: none; }
+.composer-review-button, .composer-review-keep { padding: 5px 12px; border: 1px solid var(--field-border); border-radius: 3px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.composer-review-button:hover { background: var(--vscode-list-hoverBackground, rgba(127, 127, 127, .18)); }
+.composer-review-keep { border-color: transparent; background: var(--vscode-button-background, #2166ce); color: var(--vscode-button-foreground, #fff); font-weight: 600; }
+.composer-review-keep:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, #2a74e0); }
+.composer-review-keep:disabled { opacity: .5; cursor: default; }
+.composer-review :is(button, select, textarea, input):focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: 1px; }
+@media (forced-colors: active) { .composer-issues { border: 1px solid CanvasText; } .composer-review-keep, .composer-review-button { border: 1px solid ButtonText; } }

@@ -18,7 +18,18 @@ test('one fixed question per observed turn prioritizes failures, invalidations, 
   assert.equal(select([missing]).text, 'Which checks cover the changed source files?');
   assert.equal(select([missing], [], { changed: [{ ...edit, reported: false }] }), undefined);
   assert.equal(select([{ status: 'passed' }], [{ state: 'met' }]), undefined);
-  assert.equal(select([]), undefined);
+  assert.match(select([]).text, /focused check/);
+});
+
+test('a saved layout change prompts a visual check even without a discovered test or a named edit', () => {
+  const changed = [{ ...edit, reported: false, path: 'public/styles.css' }];
+  const preview = select([], [], { changed });
+  assert.match(preview.text, /layout and interactions/);
+  assert.deepEqual(select([{ status: 'passed' }], [], { changed }), preview);
+  assert.equal(select([], [], { changed, after: 'stale' }), undefined);
+  assert.equal(select([], [], { changed: [{ ...changed[0], after: undefined }] }), undefined);
+  assert.equal(select([], [], { changed: [] }), undefined);
+  assert.match(select([{ status: 'failed' }], [], { changed }).text, /failing/);
 });
 
 test('no suggestion during streaming, after interruption or on changed, disabled or foreign evidence', () => {

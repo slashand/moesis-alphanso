@@ -17,15 +17,19 @@ test('a record is replaced while other parts of the program keep reading it', as
   const path = join(home, 'record.json');
   const padding = 'x'.repeat(200_000);
   await writeJsonAtomic(path, { value: 0, padding });
-  let reading = true;
-  const readers = Array.from({ length: 3 }, async () => {
-    while (reading)
-      JSON.parse(await readFile(path, 'utf8'));
-  });
-  for (let value = 1; value <= 60; value++)
-    await writeJsonAtomic(path, { value, padding });
-  reading = false;
-  await Promise.all(readers);
+  // Race each replacement against three readers. Continuous reopening can starve
+  // Windows rename indefinitely. Join every operation before fixture teardown.
+  for (let value = 1; value <= 60; value++) {
+    const writer = writeJsonAtomic(path, { value, padding });
+    const readers = Array.from({ length: 3 }, async () => {
+      const record = JSON.parse(await readFile(path, 'utf8'));
+      assert.ok(record.value === value - 1 || record.value === value);
+      assert.equal(record.padding, padding);
+    });
+    for (const result of await Promise.allSettled([writer, ...readers]))
+      if (result.status === 'rejected')
+        throw result.reason;
+  }
 
   assert.equal(JSON.parse(await readFile(path, 'utf8')).value, 60);
   assert.deepEqual(await readdir(home), ['record.json']);

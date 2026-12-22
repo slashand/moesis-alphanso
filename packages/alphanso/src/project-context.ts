@@ -1,3 +1,5 @@
+import { projectInsight } from './project-insight.js';
+import { versionFindings } from './version-comparison.js';
 import { projectComponents, projectOwners } from './ownership.js';
 import type { OwnerRule } from './ownership.js';
 import { projectTestPath } from './project-intelligence.js';
@@ -12,6 +14,8 @@ export type ContextLimits = Readonly<{
 }>;
 
 export type ContextFile = Readonly<{
+  line?: number;
+  reason?: string;
   path: string;
   test: boolean;
   /** Declarations that match, otherwise the first ones. */
@@ -66,8 +70,9 @@ export function projectContext(index: ProjectIndex, query: string, limit = 8, ru
   const wanted = query.trim().toLowerCase();
   const keys = terms(query.slice(0, 1000));
   const owners = projectOwners(index, rules);
+  const provenance = versionFindings(index, query);
   const frequency = new Map<string, number>();
-  const documents = [...index.sources.keys()].map(path => {
+  const documents = (provenance ? [] : [...index.sources.keys()]).map(path => {
     const title = new Set(terms(path.replace(/\.[^./]+$/, '')));
     const declared = new Map<string, string[]>();
     for (const symbol of index.symbols.get(path) ?? [])
@@ -103,18 +108,21 @@ export function projectContext(index: ProjectIndex, query: string, limit = 8, ru
       if (other !== path && index.sources.has(other))
         score.set(other, (score.get(other) ?? 0) + value * (kind === 'emitted' ? 0.035 : 0.11) * (projectTestPath(other) ? 1.4 : 1));
   }
-  const order = ranked().map(([path]) => path);
+  const leads = provenance ?? projectInsight(index, query).sources;
+  const order = provenance?.map(item => item.path) ?? [...new Set([...leads.slice(0, 3).map(item => item.path), ...ranked().map(([path]) => path)])];
   const count = Math.max(1, Math.min(20, Math.trunc(limit)));
   const chosen = order.slice(0, count);
   const test = order.find(projectTestPath);
-  if (count > 1 && test && chosen.length === count && !chosen.some(projectTestPath))
+  if (!provenance && count > 1 && test && chosen.length === count && !chosen.some(projectTestPath))
     chosen[count - 1] = test;
   const results = chosen.map((path): ContextFile => {
     const symbols = index.symbols.get(path) ?? [];
     const matching = symbols.filter(symbol => terms(symbol.name).some(word => keys.includes(word)));
     const incoming = index.incoming.get(path) ?? [];
     const own = owners.of(path)?.owners;
+    const evidence = leads.find(item => item.path === path);
     return {
+      ...(evidence ? { line: evidence.line, reason: evidence.reason } : {}),
       path, test: projectTestPath(path), symbols: (matching.length ? matching : symbols).slice(0, 6).map(({ line, name }) => ({ line, name })), usedBy: new Set(incoming.map(edge => edge.source)).size,
       consumers: incoming.slice(0, 3).map(edge => ({ path: edge.source, line: edge.line })), uses: [...new Set((index.outgoing.get(path) ?? []).map(edge => edge.target))].slice(0, 6), ...(own ? { owners: own } : {})
     };

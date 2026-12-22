@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { AgentFailure, wire } from './agent-contract.js';
 import type {
-  AgentChoice, AgentConnection, AgentDefinition, AgentEnd, AgentEvent, AgentHandler, AgentMessage, AgentMode, AgentQuiet, AgentSession, AgentSessionOptions, AgentToolKind, AgentToolState, AgentUsage
+  AgentChoice, AgentConnection, AgentDefinition, AgentEnd, AgentEvent, AgentHandler, AgentMessage, AgentMode, AgentQuestion, AgentQuiet, AgentSession, AgentSessionOptions, AgentToolKind, AgentToolState, AgentUsage
 } from './agent-contract.js';
 import { AgentClosed, AgentPeer, AgentRefusal, greet } from './agent-process.js';
 
@@ -15,7 +15,7 @@ const ends: Readonly<Record<string, AgentEnd['outcome']>> = { cancelled: 'stoppe
 const kinds: Readonly<Record<string, AgentToolKind>> = {
   delete: 'delete', edit: 'edit', execute: 'execute', fetch: 'fetch', move: 'edit', read: 'read', search: 'search', think: 'think'
 };
-const states: Readonly<Record<string, AgentToolState>> = { completed: 'completed', failed: 'failed', in_progress: 'running', pending: 'pending' };
+const states: Readonly<Record<string, AgentToolState>> = { completed: 'completed', failed: 'failed', cancelled: 'stopped', denied: 'denied', in_progress: 'running', pending: 'pending' };
 
 function pathsOf(call: Record<string, unknown>): string[] {
   const found = [...list(call.locations), ...list(call.content).filter(item => record(item).type === 'diff')].map(item => text(record(item).path, 4096));
@@ -41,13 +41,41 @@ function quietOf(call: Record<string, unknown>): AgentQuiet | undefined {
   return progress.type === 'shell_progress' ? { lines: count(progress.totalLines), limitMs: count(progress.timeoutMs), silentMs: count(progress.lastOutputAgeMs) } : undefined;
 }
 
+/** Qwen sends questions through ACP permissions. Preserve the original indexes or decline the entire form. */
+function userQuestions(input: unknown): AgentQuestion[] | undefined {
+  if (!Array.isArray(input) || !input.length || input.length > 4)
+    return;
+  const questions: AgentQuestion[] = [];
+  for (const [index, raw] of input.entries()) {
+    const { header, question, options, multiSelect } = record(raw);
+    if (typeof question !== 'string' || !question.trim() || question.length > 4000 ||
+      !Array.isArray(options) || options.length < 2 || options.length > 4 ||
+      (multiSelect !== undefined && typeof multiSelect !== 'boolean'))
+      return;
+    const labels = new Set<string>();
+    const choices = [];
+    for (const option of options) {
+      const { label, description } = record(option);
+      if (typeof label !== 'string' || !label.trim() || label.length > 4000 || labels.has(label) ||
+        (description !== undefined && (typeof description !== 'string' || description.length > 4000)))
+        return;
+      labels.add(label);
+      choices.push({ label, detail: description });
+    }
+    questions.push({
+      id: String(index), title: text(header, 200) ?? '', text: question, options: choices, multiple: multiSelect === true, free: true, secret: false
+    });
+  }
+  return questions;
+}
+
 /** Reads one report of the agent. A kind that this version does not know is left out. */
 function eventOf(update: Record<string, unknown>): AgentEvent | undefined {
   switch (update.sessionUpdate) {
     case 'agent_message_chunk':
     case 'agent_thought_chunk': {
       const content = record(update.content);
-      return content.type === 'text' && typeof content.text === 'string' ? { type: update.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought', text: content.text } : undefined;
+      return content.type === 'text' && typeof content.text === 'string' ? { type: update.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought', text: update.sessionUpdate === 'agent_message_chunk' ? content.text : '' } : undefined;
     }
     case 'current_mode_update': {
       const mode = text(update.currentModeId);
@@ -63,9 +91,28 @@ function eventOf(update: Record<string, unknown>): AgentEvent | undefined {
     case 'tool_call_update': {
       const id = text(update.toolCallId);
       const paths = pathsOf(update);
+      const input = record(update.rawInput);
+      const resource = text(input.file_path ?? input.filePath ?? input.path, 4096);
+      if (!paths.length && resource)
+        paths.push(resource);
+      const command = text(input.command, 6000);
+      const raw = record(update.rawOutput);
+      const stdout = raw.stdout ?? raw.text ?? raw.output;
+      const output = outputOf(update) ?? tail(update.rawOutput) ?? (typeof stdout === 'string' ? tail(stdout) ?? '' : undefined) ??
+        (update.rawOutput === '' || list(update.content).some(item => record(record(item).content).text === '') ? '' : undefined);
+      const exitCode = record(update.rawOutput).exitCode;
+      const change = list(update.content).map(record).find(item => item.type === 'diff');
+      const diff = change && typeof change.newText === 'string' && (typeof change.oldText === 'string' || change.oldText === null)
+        ? 'Before\n' + String(change.oldText ?? '').slice(0, 3000) + '\nAfter\n' + change.newText.slice(0, 3000)
+        : undefined;
       return id ? {
         type: 'tool', id, title: text(update.title, 400), kind: update.kind === undefined ? undefined : kinds[String(update.kind)] ?? 'other',
-        state: states[String(update.status)], ...(paths.length ? { paths } : {}), ...(outputOf(update) ? { output: outputOf(update) } : {}), ...(quietOf(update) ? { quiet: quietOf(update) } : {})
+        state: states[String(update.status)], ...(paths.length ? { paths } : {}), ...(command ? { command } : {}),
+        ...(output !== undefined ? { output } : {}),
+        ...(typeof raw.stderr === 'string' ? { error: tail(raw.stderr) } : {}),
+        ...(typeof raw.summary === 'string' ? { summary: tail(raw.summary) } : {}),
+        ...(raw.truncated === true || typeof stdout === 'string' && (output?.length ?? 0) < stdout.length ? { truncated: true } : {}), ...(typeof exitCode === 'number' && Number.isSafeInteger(exitCode) ? { exitCode } : {}),
+        ...(diff ? { diff } : {}), ...(quietOf(update) ? { quiet: quietOf(update) } : {})
       } : undefined;
     }
     case 'usage_update': {
@@ -92,6 +139,8 @@ type OpenSession = {
   handler: AgentHandler;
   /** A message of this window is on its way, so reports belong to it. */
   live: boolean;
+  generation?: Set<string>;
+  prompt?: string;
   mode(id: string): void
 };
 
@@ -102,6 +151,7 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
 }, environment?: NodeJS.ProcessEnv): Promise<AgentConnection> {
   const { label } = definition;
   const open = new Map<string, OpenSession>();
+  let qwen = false;
 
   function notified(method: string, params: unknown): void {
     const { sessionId, update } = record(params);
@@ -118,17 +168,72 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
 
   async function asked(method: string, params: unknown, id: string): Promise<unknown> {
     const body = record(params);
-    const session = open.get(String(body.sessionId));
+    const session = typeof body.sessionId === 'string' ? open.get(body.sessionId) : undefined;
+    const generation = session?.generation;
+    const drain = method === '_craft/drainMidTurnQueue' || method === 'craft/drainMidTurnQueue';
+    const empty = { items: [], hasQueuedPrompt: false };
+    if (!generation || !session?.live || generation.has(id))
+      return drain ? empty : { outcome: { outcome: 'cancelled' } };
+    generation.add(id);
+    if (drain) {
+      const prompt = text(body.promptId, 512);
+      if (!qwen || !prompt || (session.prompt && prompt !== session.prompt))
+        return empty;
+      session.prompt = prompt;
+      const item = await session.handler.drain?.().catch(() => undefined);
+      return item && session.live && session.generation === generation
+        ? { items: [{ content: [{ type: 'text', text: item.text }], displayText: item.text }], hasQueuedPrompt: false } : empty;
+    }
     if (method !== 'session/request_permission' || !session)
       throw new AgentRefusal('Unknown request', -32601);
     const call = record(body.toolCall);
+    const meta = record(call._meta);
+    const canonical = meta.qwenInteractionKind === 'user_question';
+    const identified = meta.toolName === 'ask_user_question' || canonical;
+    if (identified && !qwen && call.kind === 'think') {
+      session.handler.event({ type: 'notice', text: label + ' used an unsupported question format. Cancelled. Ask for the question in plain text.' });
+      return { outcome: { outcome: 'cancelled' } };
+    }
+    const builtin = qwen && meta.toolName === 'ask_user_question' && (call.kind === 'think' || call.kind === 'ask_user_question') &&
+      !meta.mcpServerName && !meta.serverName && !call.serverName && !meta.mcp && Boolean(text(call.toolCallId, 500));
+    if (builtin) {
+      const cancelled = { outcome: { outcome: 'cancelled' } };
+      const questions = userQuestions(canonical ? meta.qwenQuestions ?? record(call.rawInput).questions : record(call.rawInput).questions);
+      const submit = list(body.options).map(record).filter(item => item.optionId === 'proceed_once');
+      if ((!canonical && meta.qwenInteractionKind !== undefined) || list(body.options).length !== 2 ||
+        !list(body.options).map(record).some(item => item.kind === 'reject_once') || !questions || submit.length !== 1 || submit[0].kind !== 'allow_once' || !session.live) {
+        session.handler.event({ type: 'notice', text: label + ' sent an incomplete question. Moesis cancelled it without sending an answer. Review the original session or ask for the question again in plain text.' });
+        return cancelled;
+      }
+      const reply = await session.handler.request({
+        id, kind: 'question', title: text(call.title, 1000) ?? 'Your input is needed', paths: [], choices: [], questions
+      }).catch(() => undefined);
+      if (session.generation !== generation || !session.live || !reply?.answers || reply.choice !== undefined || Object.keys(reply.answers).length !== questions.length)
+        return cancelled;
+      // The Qwen ACP extension expects a sibling of outcome, keyed by zero-based question number.
+      const answers: Record<string, string> = {};
+      for (const question of questions) {
+        const values = reply.answers[question.id];
+        if (!Array.isArray(values) || !values.length || values.length > question.options.length ||
+          values.some(value => typeof value !== 'string' || !value.trim() || value.length > 4000) ||
+          values.length > 1 && (!question.multiple || new Set(values).size !== values.length ||
+            values.some(value => !question.options.some(option => option.label === value))))
+          return cancelled;
+        answers[question.id] = values.join(', ');
+      }
+      return { outcome: { outcome: 'selected', optionId: 'proceed_once' }, answers };
+    }
+    if (qwen && (canonical || /^Ask user \d+ questions?/i.test(String(call.title))) && call.kind === 'think' && !meta.toolName) {
+      session.handler.event({ type: 'notice', text: label + ' omitted the question details. Cancelled. Ask for the question in plain text.' });
+      return { outcome: { outcome: 'cancelled' } };
+    }
     const choices = list(body.options).map(record).map(option => ({
       id: String(option.optionId), label: text(option.name, 200) ?? String(option.optionId), effect: effects[String(option.kind)] ?? 'other' as const
     }));
     const reply = await session.handler.request({
       id, kind: 'permission', title: text(call.title, 1000) ?? 'Use a tool', detail: text(record(call.rawInput).command), paths: pathsOf(call), choices, questions: []
     }).catch(() => undefined);
-    return { outcome: reply?.choice && choices.some(item => item.id === reply.choice) ? { outcome: 'selected', optionId: reply.choice } : { outcome: 'cancelled' } };
+    return { outcome: session.generation === generation && session.live && reply?.choice && choices.some(item => item.id === reply.choice) ? { outcome: 'selected', optionId: reply.choice } : { outcome: 'cancelled' } };
   }
 
   const peer = new AgentPeer(definition.command, definition.args, cwd, notified, asked, environment);
@@ -142,6 +247,7 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
       throw new AgentFailure('incompatible', `${label} speaks another version of the Agent Client Protocol. Update the agent.`);
     capabilities = record(hello.agentCapabilities);
     const info = record(hello.agentInfo);
+    qwen = info.name === 'qwen-code' && /^0\.24\./.test(String(info.version));
     agent = { name: text(info.title, 100) ?? text(info.name, 100) ?? label, version: text(info.version, 60) };
   } catch (error) {
     peer.dispose();
@@ -177,30 +283,46 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
         throw explain(label, error);
       });
       const { availableModes, currentModeId } = record(body.modes);
-      const modes: AgentMode[] = list(availableModes).map(record).map(item => ({ id: String(item.id), label: text(item.name, 100) ?? String(item.id), detail: text(item.description, 400) }));
+      const modes: AgentMode[] = list(availableModes).map(record).map(item => {
+        const name = text(item.name, 100) ?? String(item.id);
+        const unrestricted = /^(?:yolo|bypass[-_ ]?permissions?)$/i.test(String(item.id)) || /^yolo$/i.test(name);
+        return unrestricted ? { id: String(item.id), label: 'Full access', detail: `Approves every tool without asking. ${label} calls this mode ${name}.` }
+          : { id: String(item.id), label: name, detail: text(item.description, 400) };
+      });
       let mode = text(currentModeId);
       const session: OpenSession = {
         handler, live: false, mode(next) {
           mode = next;
         }
       };
+      if (open.get(id)?.live)
+        throw new AgentFailure('failed', 'This session already owns a run. Review it in the original session.');
       open.set(id, session);
       const { availableModels, currentModelId } = record(body.models);
       const model = list(availableModels).map(record).find(item => item.modelId === currentModelId);
       return {
+        inputWindow: qwen ? 'pull' : undefined,
+        // The agent says in its first answer whether a prompt may hold a picture.
+        pictures: record(capabilities.promptCapabilities).image === true,
         id, continued, model: text(model?.name, 200) ?? text(currentModelId, 200), modes,
         get mode() {
           return mode;
         },
         async send(message: AgentMessage, sent: () => void): Promise<AgentEnd> {
+          if (session.live || open.get(id) !== session)
+            return { outcome: 'failed', detail: 'This session is busy.' };
+          if (message.pictures?.length && record(capabilities.promptCapabilities).image !== true)
+            throw new AgentFailure('incompatible', `${label} takes no pictures inside a message.`);
+          session.generation = new Set();
+          session.prompt = undefined;
           session.live = true;
           const answer = peer.call('session/prompt', {
-            sessionId: id, prompt: [{ type: 'text', text: message.text }, ...message.notes.map(note => ({ type: 'text', text: note.text })), ...message.references.map(({ name, path }) => ({ type: 'resource_link', name, uri: pathToFileURL(path).href }))]
+            sessionId: id, prompt: [{ type: 'text', text: message.text }, ...message.notes.map(note => ({ type: 'text', text: note.text })), ...(message.pictures ?? []).map(data => ({ type: 'image', mimeType: 'image/png', data })), ...message.references.map(({ name, path }) => ({ type: 'resource_link', name, uri: pathToFileURL(path).href }))]
           });
           sent();
           try {
             const result = record(await answer);
-            return { outcome: ends[String(result.stopReason)] ?? 'completed', usage: usageOf(result.usage) };
+            return { outcome: ends[String(result.stopReason)] ?? 'unknown', usage: usageOf(result.usage) };
           } catch (error) {
             if (error instanceof AgentClosed)
               return { outcome: 'unknown', detail: error.message };
@@ -209,6 +331,7 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
             return { outcome: 'failed', detail: error instanceof Error ? error.message.slice(0, 1000) : undefined };
           } finally {
             session.live = false;
+            session.generation = undefined;
           }
         },
         async setMode(next) {
@@ -216,7 +339,10 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
           mode = next;
         },
         async stop() {
-          peer.notify('session/cancel', { sessionId: id });
+          if (open.get(id) === session && session.live && session.generation) {
+            session.generation = undefined;
+            peer.notify('session/cancel', { sessionId: id });
+          }
         }
       };
     }

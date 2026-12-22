@@ -1,7 +1,6 @@
 import { AgentTurnStore } from '@moesis/alphanso/project-workspace';
 import type { AgentConnection } from '@moesis/moesis/agents';
 import { connectOwnModel, ownModes } from '@moesis/moesis/own-model';
-import type { OwnMode } from '@moesis/moesis/own-model';
 import { projectFile } from '@moesis/workspace/project-source';
 import { relative, sep } from 'node:path';
 import * as vscode from 'vscode';
@@ -20,7 +19,12 @@ type OwnProfile = Awaited<ReturnType<OwnProviders['profiles']>>[number];
  * mode; another mode chosen in a conversation counts until the window closes.
  */
 export function ownModels(context: vscode.ExtensionContext, providers: Pick<OwnProviders, 'changed' | 'profiles' | 'routes'>, service: ProjectSessionService) {
-  const modes = new Map<string, OwnMode>();
+  let reviewEpoch = 0;
+  const invalidate = () => { reviewEpoch++; };
+  context.subscriptions.push(providers.changed(invalidate), vscode.workspace.onDidChangeWorkspaceFolders(invalidate),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration('moesis')) invalidate();
+    }));
   const commands = (root: string) => context.workspaceState.get<Record<string, string[]>>(commandsKey)?.[root] ?? [];
 
   async function recall(root: string, conversation: string) {
@@ -29,7 +33,7 @@ export function ownModels(context: vscode.ExtensionContext, providers: Pick<OwnP
       return [];
     const [{ turns }, { sessions }] = await Promise.all([new AgentTurnStore(service.homes().alphanso.path).list(project.identity), service.engineering().sessions.list(project.identity)]);
     const questions = new Map(sessions.flatMap(session => session.investigations.map(item => [item.id, item.question] as const)));
-    return turns.filter(turn => turn.conversation === conversation && turn.outcome !== 'not-sent').map(turn => ({ asked: questions.get(turn.investigation) ?? '', answered: turn.answer?.text ?? '' })).filter(item => item.asked);
+    return turns.filter(turn => turn.conversation === conversation && !['not-sent', 'open', 'unknown'].includes(turn.outcome)).map(turn => ({ asked: questions.get(turn.investigation) ?? '', answered: turn.answer?.text ?? '' })).filter(item => item.asked);
   }
 
   return {
@@ -51,15 +55,26 @@ export function ownModels(context: vscode.ExtensionContext, providers: Pick<OwnP
       };
       return connectOwnModel(profile.label, {
         routes: () => providers.routes(profile.id), recall: conversation => recall(root, conversation), modes: ownModes.map(item => item.id),
-        get mode() {
-          return modes.get(profile.id) ?? profile.mode;
-        },
-        modeChanged(mode) {
-          modes.set(profile.id, mode);
-        },
+        mode: profile.mode,
         tools: modelTools(root, index, () => {
           edited = true;
         }),
+        reviewEpoch: () => reviewEpoch,
+        excerptReviewEnabled: () => vscode.workspace.isTrusted && vscode.workspace.getConfiguration('moesis').get('context.reviewExcerpts', false),
+        async reviewExcerpts(preview) {
+          const detail = [
+            `Original ${preview.originalBytes.toLocaleString()} B · Prepared ${preview.bodyBytes.toLocaleString()} B`,
+            'Keep the full history if the question needs more than these records.',
+            'Keep', ...preview.kept, 'Omit for this request', ...preview.omitted
+          ].join('\n');
+          const choice = await vscode.window.showInformationMessage('Review saved project excerpts', { modal: true, detail },
+            'Keep full history', 'Use these excerpts');
+          if (choice === 'Keep full history') return 'full';
+          if (choice !== 'Use these excerpts') return 'cancel';
+          const send = await vscode.window.showInformationMessage(`Send the reviewed selection to ${profile.label}?`,
+            { modal: true, detail: 'Only this message uses the narrower selection. Your saved history stays intact.' }, 'Send message');
+          return send === 'Send message' ? 'excerpts' : 'cancel';
+        },
         async attached(path) {
           const file = await projectFile(root, relative(root, path).split(sep).join('/'));
           const text = file && Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.file(file))).toString('utf8');

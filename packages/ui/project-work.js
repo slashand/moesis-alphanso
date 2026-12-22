@@ -47,8 +47,8 @@ window.moesisWork = (() => {
     const row = (...buttons) => h('div', { class: 'work-actions' }, buttons);
     if (view.state === 'unregistered')
       return box(message(view.message), message('It stays with your account on every computer on which you sign in.'), row(button('use', 'Use this project', act('use'), 'primary'), plans()));
-    if (view.state === 'signed-out')
-      return box(message(view.message), row(button('sign-in', 'Sign in', act('sign-in'), 'primary'), plans()));
+    if (view.local)
+      return box(message(view.message), row(button('use', 'Switch to this project', act('use'), 'primary')));
     if (view.state !== 'another-project')
       return box(message(view.message), row(button('check', 'Check again', act('check'), 'primary')));
     const redraw = focus => {

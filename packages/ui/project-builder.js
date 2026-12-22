@@ -379,6 +379,8 @@
 
   function editor() {
     const blocked = editing ? followers(editing) : new Set();
+    if (steps.length && !editing && !model.grants.orchestrate)
+      return undefined;
     const others = steps.filter(step => step.id !== editing && !blocked.has(step.id));
     const message = h('textarea', { id: 'step-text', rows: 5, maxlength: 20000, placeholder: 'What this agent should do, as you would write it in a conversation' });
     message.value = form.text;
@@ -468,7 +470,6 @@
         h('p', { class: 'facts' }, `${plural(item.files, 'file')} in ${plural(item.areas, 'area')}${item.partial ? '. Part of it could not be read' : ''}.`),
         item.removed.length > 0 && h('div', {}, h('h3', {}, 'Removed since you opened this page'), h('ul', { class: 'plain' }, item.removed.map(change => h('li', { class: 'bad' }, change.kind === 'route-removed' ? change.route : `${change.field} in the answer of ${change.route}`, h('small', {}, change.path))))),
         links.length > 0 && h('div', {}, h('h3', {}, 'Connected projects'), h('ul', { class: 'plain' }, links.slice(0, 20).map(link => h('li', {}, link.consumer === item.id ? `Uses ${link.contract} of ${projectName(link.provider)}` : `${projectName(link.consumer)} uses ${link.contract}`, h('small', {}, `${link.path}${link.line ? `:${link.line}` : ''}`))))),
-        !model.grants.links && model.projects.length > 1 && h('p', { class: 'locked' }, 'Which project relies on which is part of some plans. ', button('links-plans', 'Compare plans', () => post('plans'), { class: 'link' })),
         item.first.length > 0 && more('first', 'Review first', () => h('ul', { class: 'plain' }, item.first.map(file => h('li', {}, file.path, h('small', {}, file.next))))),
         h('div', { class: 'actions' }, button('wiki', 'Read its wiki', () => post('wiki', { project: item.id })))
       ],

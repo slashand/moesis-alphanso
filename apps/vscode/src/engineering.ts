@@ -24,6 +24,7 @@ import type { ProjectSessionService, TaskBoundary, WorkspaceProject } from './pr
 import { changedFiles, commitsWithin, defaultBase } from './repository-facts.js';
 import type { ProjectMaps } from './project-map.js';
 import type { ProjectWiki } from './project-wiki.js';
+import { editorAccess } from './editor-access.js';
 import { failureText } from './project-work.js';
 import type { ProjectWork } from './project-work.js';
 import type { SharedWork } from './shared-work.js';
@@ -91,8 +92,8 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
   const machines = verificationMachines(context, account, service, shared, work, views.scopeOf);
   const usage = workspaceClient(account).usage;
   const skillGrants = (status: Awaited<ReturnType<AccountService['view']>>) => ({
-    outdated: status.state === 'entitled' && status.features.includes('skills.outdated'),
-    history: status.state === 'entitled' && status.features.includes('skills.history')
+    outdated: editorAccess(status).has('skills.outdated'),
+    history: editorAccess(status).has('skills.history')
   });
   const attention = new vscode.EventEmitter<void>();
   const reportsChanged = new vscode.EventEmitter<void>();
@@ -212,22 +213,23 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
 
   async function model() {
     // Another tab can be chosen while this one is read. What is sent always belongs to the tab it names.
-    const shownTab = tab;
+    const status = account.current();
+    const access = editorAccess(status);
+    const shownTab = access.tabs.includes(tab) ? tab : 'overview';
+    tab = shownTab;
     const chosen = await service.project(identity);
-    const common = { tab: shownTab, error, notice, ownProviders: await own.any(), trusted: vscode.workspace.isTrusted, projects: (await service.projects()).map(item => ({ identity: item.identity, name: item.name })) };
+    const common = { tab: shownTab, tabs: access.tabs, error, notice, ownProviders: true, trusted: vscode.workspace.isTrusted, projects: (await service.projects()).map(item => ({ identity: item.identity, name: item.name })) };
     if (!vscode.workspace.isTrusted)
       return common;
     // Providers and skills belong to the developer, so these sections read no project.
     if (shownTab === 'providers')
       return { ...common, ...(chosen ? { project: { identity: chosen.identity, name: chosen.name } } : {}), providers: await own.view() };
     if (shownTab === 'skills') {
-      const status = await account.view();
       return { ...common, ...(chosen ? { project: { identity: chosen.identity, name: chosen.name } } : {}), account: { state: status.state }, skills: await adapter.skills.view(skillGrants(status)) };
     }
     if (!chosen)
       return common;
-    const status = await account.view();
-    const grants = Object.fromEntries(engineeringFeatures.map(feature => [feature, status.state === 'entitled' && status.features.includes(feature)])) as Grants;
+    const grants = Object.fromEntries(engineeringFeatures.map(feature => [feature, access.has(feature)])) as Grants;
     const scope = await readable(chosen);
     const observation = scope.read ? await observe(scope) : undefined;
     if (panel)
@@ -250,7 +252,7 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
       case 'checks':
         return { ...shown, checks: await views.checks(scope, observation!, grants, days) };
       case 'agents':
-        return { ...shown, agents: await coding.view(chosen) };
+        return { ...shown, agents: await coding.view(chosen, access.teams, access.has('agents.orchestrate')) };
       case 'shared':
         base ||= await defaultBase(chosen.root) ?? '';
         return { ...shown, shared: { ...await shared.model(scope), base } };
@@ -359,7 +361,7 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
         return true;
       }
       case 'assignSpace':
-        // Leaving a space or joining an existing one only changes the developer's own separation, so it needs no grant.
+        await requireGrant('clients.isolate');
         await store.sessions.remember(chosen);
         await store.updatePortfolio(current => {
           if (request.space && !current.spaces.some(item => item.id === request.space))
@@ -567,7 +569,10 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
   async function handle(request: EngineeringRequest): Promise<void> {
     if (request.type === 'ready')
       return;
+    const access = editorAccess(account.current());
     if (request.type === 'tab') {
+      if (!access.tabs.includes(request.tab))
+        throw new Error('This section is unavailable for the current plan.');
       tab = request.tab;
       return;
     }
@@ -579,13 +584,18 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
       await vscode.commands.executeCommand('moesis.guide.open', guideOfTab[tab]);
       return;
     }
+    if (!vscode.workspace.isTrusted)
+      throw new Error('Trust this workspace before making changes.');
+    if ((isSharedRequest(request) && !access.shared) || (isMachineRequest(request) && !access.machines) ||
+      (request.type.startsWith('profiles') && !access.teams))
+      throw new Error('This action needs a current account grant.');
     if (isOwnProviderRequest(request)) {
       notice = await own.handle(request) ?? '';
       return;
     }
     if (isSkillsRequest(request)) {
       // The plan is read at the moment of the request, so a grant that ended is never used.
-      notice = await adapter.skills.handle(request, skillGrants(await account.view())) ?? '';
+      notice = await adapter.skills.handle(request, skillGrants(account.current())) ?? '';
       return;
     }
     const chosen = await service.project(identity);
@@ -784,7 +794,10 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
     vscode.commands.registerCommand('moesis.agents.open', () => open(undefined, 'agents')),
     vscode.commands.registerCommand('moesis.providers.open', () => open(undefined, 'providers')),
     vscode.commands.registerCommand('moesis.skills.open', () => open(undefined, 'skills')),
-    vscode.commands.registerCommand('moesis.usage.open', () => open(undefined, 'costs')),
+    vscode.commands.registerCommand('moesis.usage.open', async () => {
+      await requireGrant('cost.analysis');
+      await open(undefined, 'costs');
+    }),
     { dispose: () => panel?.dispose() });
 
   /** Handoffs of one objective in the project's client space. A handoff prepared for another space is never mentioned. */

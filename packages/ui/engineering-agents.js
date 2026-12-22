@@ -35,8 +35,8 @@ window.moesisAgents = kit => {
 
   function installed(view) {
     return card('agents-here', 'Your coding agents', 'Each one works with its own account, model, tools and permissions. Moesis hands it your message and shows what it does.',
-      view.here.length ? h('ul', { class: 'boundaries' }, view.here.map(item => h('li', {}, h('header', {}, h('h3', {}, item.label), mark(item.added ? 'Added by you' : 'Found here', 'good'),
-        item.added && removal(`agent-${item.id}`, item.label, () => post('removeAgent', { agent: item.id }))), item.added && h('p', { class: 'facts' }, code(item.detail)),
+      view.here.length ? h('ul', { class: 'boundaries' }, view.here.map(item => h('li', {}, h('header', {}, h('h3', {}, item.label), mark(item.detail, item.detail === 'Ready' ? 'good' : 'plain'),
+        item.added && removal(`agent-${item.id}`, item.label, () => post('removeAgent', { agent: item.id }))),
         item.added && more(`edit-${item.id}`, 'Change', () => agentForm(item))))) : empty('No coding agent was found on this computer. Install one, add the program that you use, or create a provider with your own key.'),
       view.missing.length > 0 && note('Also recognized once installed: ', view.missing.map(item => item.label).join(', '), '.'),
       h('div', { class: 'actions' }, button('agent-add', 'Add another agent', () => {
@@ -197,7 +197,7 @@ window.moesisAgents = kit => {
   /** The profiles of the developer's own providers, which answer in the same conversations as the agents above. */
   function ownProfiles(view) {
     return (view.profiles.length > 0 || view.allowed.length > 0) && card('own-profiles', 'Your providers', 'Work profiles that use your own keys. Choose one in the agent list of any conversation.',
-      view.profiles.length > 0 && h('ul', { class: 'boundaries' }, view.profiles.map(item => h('li', {}, h('header', {}, h('h3', {}, item.label), mark(item.available ? 'Ready' : 'Key missing', item.available ? 'good' : 'warn')), h('p', { class: 'facts' }, item.detail)))),
+      view.profiles.length > 0 && h('ul', { class: 'boundaries' }, view.profiles.map(item => h('li', {}, h('header', {}, h('h3', {}, item.label), mark(item.available ? 'Configured' : 'Key missing', item.available ? 'good' : 'warn')), h('p', { class: 'facts' }, item.detail)))),
       h('div', { class: 'actions' }, button('open-providers', 'Open Providers', () => go('providers'))),
       view.allowed.length > 0 && more('allowed-commands', `${plural(view.allowed.length, 'command')} that they run here without asking`, () => h('ul', { class: 'plain' }, view.allowed.map((command, position) => h('li', {}, code(command), ' ', button(`command-forget-${position}`, 'Ask again', () => post('commandForget', { command }), { class: 'quiet', label: `Ask again before ${command}` }))))));
   }
@@ -205,7 +205,7 @@ window.moesisAgents = kit => {
   function agents(view) {
     if (draft.planSent && view.plan?.steps.some(step => step.id === draft.planSent))
       clear('planSent', 'planSteps');
-    return [view.plan && currentPlan(view.plan), installed(view), ownProfiles(view), activity(view), tools(view), !isGoing(view.plan) && newPlan(view), team(view)];
+    return [view.plan && currentPlan(view.plan), installed(view), ownProfiles(view), activity(view), tools(view), model().grants['agents.orchestrate'] && !isGoing(view.plan) && newPlan(view), view.team && team(view)];
   }
 
   // ---------- What Alphanso concludes ----------

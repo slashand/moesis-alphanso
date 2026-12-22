@@ -123,7 +123,7 @@ class StreamConversation {
         } else if (message.subtype === 'status')
           this.changeMode(text(message.permissionMode, 60));
         else if (message.subtype === 'compact_boundary')
-          this.emit({ type: 'notice', text: 'The agent shortened its memory of this conversation.' });
+          this.emit({ type: 'notice', contextLost: true, text: 'The agent shortened its memory of this conversation.' });
         return;
       case 'user':
         for (const item of list(record(message.message).content).map(record).filter(item => item.type === 'tool_result'))
@@ -153,7 +153,7 @@ class StreamConversation {
     const usage = usageOf(message);
     const detail = text(message.result, 1000) ?? text(list(message.errors)[0], 1000);
     const failed = message.is_error === true || message.subtype !== 'success';
-    turn.end(turn.stopping ? { outcome: 'stopped', usage } : !failed ? { outcome: 'completed', usage }
+    turn.end(!failed ? { outcome: 'completed', usage } : turn.stopping && message.subtype === 'interrupted' ? { outcome: 'stopped', usage }
       : message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd' ? { outcome: 'limit', detail, usage }
         : message.api_error_status === 401 || detail && notSignedIn.test(detail) ? { outcome: 'sign-in', detail: `${this.definition.label} is not signed in. Sign in with ${this.definition.label} itself, then send the message again.`, usage }
           : { outcome: 'failed', detail, usage });
@@ -175,7 +175,7 @@ class StreamConversation {
             })).filter(step => step.text)
           });
         else
-          this.emit({ type: 'tool', id: String(item.id), title: titleOf(name, input), kind: kinds[name] ?? 'other', state: 'running', ...(path ? { paths: [path] } : {}) });
+          this.emit({ type: 'tool', id: String(item.id), tool: name.startsWith('mcp__moesis__') ? name.slice('mcp__moesis__'.length, 100) : undefined, title: titleOf(name, input), kind: kinds[name] ?? 'other', state: 'running', ...(path ? { paths: [path] } : {}) });
       }
     }
     if (turn)
@@ -189,8 +189,10 @@ class StreamConversation {
       return;
     if (delta.type === 'text_delta' && typeof delta.text === 'string')
       this.write(delta.text);
+    if (delta.type === 'input_json_delta')
+      this.emit({ type: 'signal', kind: 'preparing', source: this.definition.label });
     if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string')
-      this.emit({ type: 'thought', text: delta.thinking });
+      this.emit({ type: 'thought', text: '' });
   }
 
   private write(value: string): void {
@@ -223,6 +225,11 @@ class StreamConversation {
   public model?: string;
   public version?: string;
 
+  /** Whether a picture can go inside a message. Only the stream of Claude Code is known to take one. */
+  public get pictures(): boolean {
+    return this.definition.id === 'claude';
+  }
+
   public control(request: Record<string, unknown>): Promise<Record<string, unknown>> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
@@ -251,10 +258,12 @@ class StreamConversation {
     this.process.dispose();
   }
 
-  public send({ notes, references, text: value }: AgentMessage, sent: () => void): Promise<AgentEnd> {
+  public send({ notes, pictures = [], references, text: value }: AgentMessage, sent: () => void): Promise<AgentEnd> {
+    if (pictures.length && !this.pictures)
+      throw new AgentFailure('incompatible', `${this.definition.label} takes no pictures inside a message here.`);
     return new Promise(resolve => {
       this.turn = { end: resolve, pieces: false, spoke: false, stopping: false };
-      const content = [{ type: 'text', text: value }, ...notes.map(note => ({ type: 'text', text: note.text })), ...references.map(({ path }) => ({ type: 'text', text: `@${path}` }))];
+      const content = [...pictures.map(data => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } })), { type: 'text', text: value }, ...notes.map(note => ({ type: 'text', text: note.text })), ...references.map(({ path }) => ({ type: 'text', text: `@${path}` }))];
       if (this.process.write({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }))
         sent();
       else {
@@ -265,7 +274,7 @@ class StreamConversation {
   }
 
   public async stop(): Promise<void> {
-    if (this.turn) {
+    if (this.turn && !this.turn.stopping) {
       this.turn.stopping = true;
       await this.control({ subtype: 'interrupt' });
     }
@@ -327,7 +336,7 @@ export async function connectStream(definition: AgentDefinition, cwd: string, en
         await conversation.control({ subtype: 'mcp_set_servers', servers: Object.fromEntries(tools.map(({ args, command: program, env, name }) => [name, { type: 'stdio', command: program, args, env }])) })
           .catch(() => handler.event({ type: 'notice', text: 'The agent did not accept the project tools. The conversation works without them.' }));
       return {
-        id, continued, modes,
+        id, continued, modes, pictures: conversation.pictures,
         get mode() {
           return conversation.mode ?? 'default';
         },

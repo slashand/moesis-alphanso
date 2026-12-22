@@ -118,12 +118,11 @@
     return h('section', { class: 'card', 'aria-labelledby': `${id}-title` }, h('header', {}, h('h2', { id: `${id}-title` }, title), about && h('p', {}, about)), content);
   }
 
-  /** A card whose content needs a grant. Without it the card says what it does, and what already exists is unaffected. */
+  /** Only show actions the host has authorized. */
   function granted(feature, id, title, content, about) {
     if (model.grants[feature])
       return card(id, title, about ?? offers[feature], content());
-    return card(id, title, offers[feature], h('p', { class: 'locked' }, model.account.state === 'entitled' ? 'Your plan does not include this.' : 'Sign in from the Moesis sidebar to use this if your plan includes it.',
-      ' ', h('button', { type: 'button', class: 'link', onclick: () => vscode.postMessage({ type: 'plans' }) }, 'Compare plans')));
+    return undefined;
   }
 
   function table(label, headings, rows) {
@@ -342,7 +341,7 @@
     return [
       card('handoff', 'Handoff', 'The objective, its decisions, what remains and the dated evidence, so someone else or a later session can continue.',
         view.objectives.length ? h('div', { class: 'row' }, choice('handoff-objective', 'Objective', view.objectives.map(item => [item.id, item.objective.slice(0, 100)])), primary('handoff-prepare', 'Prepare handoff', () => post('prepareHandoff', { session: document.getElementById('handoff-objective').value }))) : empty('Start an objective first.'),
-        model.grants['handoff.automated'] || view.automaticHandoffs ? h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'automatic-handoffs', checked: view.automaticHandoffs, onchange: event => post('automaticHandoffs', { on: event.target.checked }) }), offers['handoff.automated']) : note('Automatic handoffs at each task boundary are part of some plans.')),
+        model.grants['handoff.automated'] || view.automaticHandoffs ? h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'automatic-handoffs', checked: view.automaticHandoffs, onchange: event => post('automaticHandoffs', { on: event.target.checked }) }), offers['handoff.automated']) : undefined),
       granted('pr.summary', 'pull', 'Pull request draft', () => h('div', { class: 'row' }, field('pull-base', 'Compare with', { value: view.base, placeholder: 'origin/main', run: draftRequest }), primary('pull-prepare', 'Draft description', draftRequest))),
       granted('release.readiness', 'release', 'Release decision', () => [h('p', {}, model.revision.commit ? ['Evaluates ', code(model.revision.commit.slice(0, 12)), model.revision.dirty ? ' with uncommitted changes, so it cannot be ready.' : '.'] : 'This folder has no commit, so no release can be ready.'), primary('release-prepare', 'Evaluate this revision', () => post('prepareReadiness'))]),
       granted('delivery.reports', 'delivery', 'Delivery report', () => h('div', { class: 'row' }, choice('delivery-days', 'Period', [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']]), primary('delivery-prepare', 'Prepare report', () => post('prepareDelivery', { days: Number(document.getElementById('delivery-days').value) })))),
@@ -378,7 +377,7 @@
     const active = focus ?? document.activeElement?.id;
     const scroll = document.querySelector('main')?.scrollTop ?? 0;
     // Providers joins the list once there is one; until then the page of agents offers the first.
-    const tabs = Object.entries(sections).filter(([id]) => id !== 'providers' || model?.ownProviders || model?.tab === id).map(([id, label]) => h('button', {
+    const tabs = Object.entries(sections).filter(([id]) => model?.tabs?.includes(id)).map(([id, label]) => h('button', {
       type: 'button', role: 'tab', id: `tab-${id}`, 'aria-selected': String(model?.tab === id), tabindex: model?.tab === id ? '0' : '-1', onclick: () => go(id)
     }, label));
     const list = h('div', {

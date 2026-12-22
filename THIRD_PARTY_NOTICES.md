@@ -2,7 +2,7 @@
 
 Moesis and Alphanso are products of Slashand LLC. Each third-party component remains subject to its own license. The [repository ownership notice](LICENSE.txt) describes how those terms relate to Slashand's terms.
 
-For a specific Moesis release, consult the **THIRD-PARTY.md** file shipped with that extension. The [source edition's extension notices](apps/vscode/THIRD-PARTY.md) describe the snapshot in this repository. The [source edition and Marketplace package](README.md#source-edition) have different versions.
+For a specific Moesis release, consult the **THIRD-PARTY.md** file shipped with that extension. The [source edition's extension notices](apps/vscode/THIRD-PARTY.md) describe the snapshot in this repository. The [source edition and Marketplace package](README.md#source-edition) share a version number but differ in [build scope](docs/build.md#scope).
 
 ## Moesis for VS Code
 
@@ -14,7 +14,7 @@ These components are common to the source edition and Marketplace release 26.122
 | D3 | Renders project diagrams and maps saved as files | ISC | `media/vendor/d3.LICENSE.txt` |
 | TypeScript | Analyzes source code to identify calls between functions | Apache-2.0 | `node_modules/typescript/LICENSE.txt` and `node_modules/typescript/ThirdPartyNoticeText.txt` |
 
-Marketplace release **26.1222.2** also includes **sax 1.6.1** to read Word, Excel and PowerPoint files attached to messages. Its Blue Oak Model License 1.0.0 notice is in `media/vendor/sax.LICENSE.txt`. The 26.1219.3 source snapshot does not include sax.
+Both editions include **sax 1.6.1** to read Word, Excel and PowerPoint files attached to messages. Its Blue Oak Model License 1.0.0 notice is in `media/vendor/sax.LICENSE.txt`.
 
 ## Optional voice input
 

@@ -4,6 +4,7 @@ import { CatalogFailure, catalogSigner, maximumCatalogDays, profilesIssue, signT
 import type { SignedCatalog, TeamCatalog, TeamProfile } from '@moesis/moesis/team-catalog';
 import { trustedPublicKey } from '@moesis/alphanso/project-workspace';
 import * as vscode from 'vscode';
+import { editorAccess } from './editor-access.js';
 import { ServiceRefusal } from './account.js';
 import type { AccountService } from './account.js';
 import { workspaceClient } from './workspace-client.js';
@@ -109,7 +110,7 @@ export function teamProfiles(context: vscode.ExtensionContext, account: AccountS
       return undefined;
     reading = (async () => {
       const view = await account.view();
-      if (['no-account', 'signing-in'].includes(view.state)) {
+      if (!editorAccess(view).teams) {
         standing = { state: 'signed-out', message: 'Sign in to read the profiles of your organization.' };
         managed = [];
         return;
@@ -178,7 +179,7 @@ export function teamProfiles(context: vscode.ExtensionContext, account: AccountS
       otherKeys.clear();
       void save(kept().filter(item => item.origin === 'file')).then(() => changed.fire());
       read = 0;
-    } else if (email && email !== signedInAs)
+    } else if (email && email !== signedInAs && editorAccess(account.current()).teams)
       void refresh(true);
     signedInAs = email ?? (state === 'no-account' ? undefined : signedInAs);
   }));

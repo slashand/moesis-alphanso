@@ -40,7 +40,7 @@ function recorder(t, plan, root) {
   const context = { globalState, subscriptions: [] };
   const project = { identity: 'example', name: 'Example', root };
   const account = {
-    current: () => ({ email: 'test@example.invalid' }), site: () => 'example.invalid',
+    current: () => ({ state: 'entitled', plan, email: 'test@example.invalid' }), site: () => 'example.invalid',
     paidEarlier: () => false, changed() {},
     freeProject: async () => plan === 'Free' ? { state: 'registered', thisProject: state.allowed, projectId: 'fixture' } : { state: 'paid', plan }
   };
@@ -61,6 +61,7 @@ function recorder(t, plan, root) {
     },
     async close(record, patch) { return Object.assign(record, patch); }
   };
+  const sessions = new Map();
   const turns = agentConversations({
     turns: () => store, briefs: () => state.preference.enabled(), scope: () => plan,
     refresh() {}, moved() {}, subject: async () => undefined,
@@ -69,14 +70,17 @@ function recorder(t, plan, root) {
     agents: {
       async converse() {
         const server = state.tools && state.supported !== false && await tools.server(root);
+        const open = sessions.get(state.id);
+        if (open)
+          return Object.assign(open, { server, tools: Boolean(server) });
         const conversation = {
-          tools: Boolean(server), agent: { id: 'recorder', label: 'Recorder' }, view: () => ({}),
+          server, tools: Boolean(server), agent: { id: 'recorder', label: 'Recorder' }, view: () => ({}),
           session: {
             id: state.id,
             async send(payload, sent) {
               if (payloads.length >= state.expected)
                 throw new Error('Unexpected provider request');
-              payloads.push({ payload, server });
+              payloads.push({ payload, server: conversation.server });
               sent();
               state.listener = conversation.listener;
               await state.during?.();
@@ -85,6 +89,7 @@ function recorder(t, plan, root) {
             async stop() { state.stops = (state.stops ?? 0) + 1; }
           }
         };
+        sessions.set(state.id, conversation);
         return conversation;
       }
     }
@@ -92,8 +97,9 @@ function recorder(t, plan, root) {
   const subject = { project, index, checks: [], session: { id: 'task', investigations: [{ id: 'ask', question }] } };
   async function send(delegated = false) {
     await work.confirm(project);
-    if (state.agentId && !state.onOpen)
+    if (state.agentId && !state.onOpen) {
       state.expected++;
+    }
     await turns.submit(subject, { brief: !delegated && state.preference.enabled(), files: [], handoff: false, delegated: delegated || undefined }, () => true);
     assert.equal(payloads.length, state.expected, errors.join(', '));
     return payloads.at(-1);
@@ -178,12 +184,12 @@ for (const plan of ['Free', 'Pro', 'Principal', 'Team', 'Business']) {
   });
 }
 
-test('Free denial, untrusted workspace and missing agent never start a request', async t => {
+test('Free needs no registration, untrusted work and missing agents never start a request', async t => {
   const root = fixture(t);
   const { state, send, tools } = recorder(t, 'Free', root);
   state.allowed = false;
-  await assert.rejects(send());
-  assert.equal(await tools.server(root), undefined);
+  await send();
+  assert.ok(await tools.server(root));
   const other = recorder(t, 'Pro', root);
   workspace.isTrusted = false;
   try { assert.equal(await other.tools.server(root), undefined); } finally { workspace.isTrusted = true; }
@@ -222,7 +228,7 @@ test('a stale stop cannot cancel the next request, and an exact stop only acts o
   const { state, send, turns, subject } = recorder(t, 'Team', fixture(t));
   let checked = false;
   state.during = async () => {
-    const ticket = turns.live('example', 'task').ticket;
+    const ticket = turns.live('example', 'task').stopTicket;
     const stop = ticket => turns.act(subject, { ticket, action: 'stop' }, () => true);
     await assert.rejects(stop('other'));
     await stop(ticket);

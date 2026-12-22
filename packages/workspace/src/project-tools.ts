@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   AgentActivityStore, AgentTurnStore, EngineeringStore, FailureHistory, checkStandings, criterionStandings, crossProjectDependencies, decideSignedVerdict, dependencyReview, editOverlaps, observeProject, processingReview, projectContext,
-  projectEvidenceState, projectImpact, projectKnowledge, projectReference, resolveProjectHome, reviewPriorities, sameSpace, searchInvestigations, verdictRubric, workLessons
+  projectEvidenceState, projectImpact, projectKnowledge, projectReference, releaseEvidence, resolveProjectHome, reviewPriorities, sameSpace, searchInvestigations, verdictRubric, workLessons
 } from '@moesis/alphanso/project-workspace';
 import type { ProjectKnowledge, ProjectReference, RetainedRun, VerdictPlan } from '@moesis/alphanso/project-workspace';
 import type { ProjectCalls } from './project-calls.js';
@@ -91,6 +91,12 @@ function projectTools(root: string, home: string): readonly Tool[] {
       async run(input) {
         const number = (name: string) => typeof input[name] === 'number' ? { [name]: input[name] } : {};
         return (await knowledge()).brief(text(input, 'query'), { ...number('budget'), ...number('limit'), ...(typeof input.known === 'string' ? { known: input.known } : {}), expand: input.expand === true });
+      }
+    }, {
+      name: 'project_release', description: 'Compare a reported release discrepancy with the current saved sources, including provenance and the next unresolved check. No live requests.', required: ['query'],
+      properties: { query: { type: 'string', maxLength: 20000 } },
+      async run(input) {
+        return releaseEvidence((await load()).index, text(input, 'query')) ?? { note: 'Give both sources and reported versions.' };
       }
     }, {
       name: 'project_card', description: 'One file of project_brief in detail: what it declares, what it uses, how many files reach it and the references from a test to it.', required: ['path'], properties: { path: { type: 'string', maxLength: 500 } },

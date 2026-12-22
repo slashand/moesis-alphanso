@@ -32,10 +32,10 @@ function stepOf(item: Record<string, unknown>, done: boolean): AgentEvent | unde
       const reading = actions.length > 0 && actions.every(action => ['listFiles', 'read', 'search'].includes(String(action.type)));
       const paths = pathsIn(actions.filter(action => action.type === 'read'));
       const output = tail(item.aggregatedOutput);
-      return { type: 'tool', id, title: text(item.command, 400), kind: reading ? 'read' : 'execute', state, ...(paths.length ? { paths } : {}), ...(output ? { output } : {}) };
+      return { type: 'tool', id, title: text(item.command, 400), kind: reading ? 'read' : 'execute', state, ...(paths.length ? { paths } : {}), ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}), ...(output ? { output } : {}) };
     }
     case 'contextCompaction':
-      return done ? { type: 'notice', text: 'The agent shortened its memory of this conversation.' } : undefined;
+      return done ? { type: 'notice', contextLost: true, text: 'The agent shortened its memory of this conversation.' } : undefined;
     case 'dynamicToolCall':
       return { type: 'tool', id, title: text(item.tool, 200), kind: 'other', state };
     case 'fileChange': {
@@ -43,7 +43,7 @@ function stepOf(item: Record<string, unknown>, done: boolean): AgentEvent | unde
       return { type: 'tool', id, title: paths.length === 1 ? 'Change a file' : `Change ${paths.length} files`, kind: 'edit', state, paths };
     }
     case 'mcpToolCall':
-      return { type: 'tool', id, title: `${text(item.server, 100) ?? 'Tool'}: ${text(item.tool, 200) ?? ''}`, kind: 'other', state };
+      return { type: 'tool', id, tool: item.server === 'moesis' ? text(item.tool, 100) : undefined, title: `${text(item.server, 100) ?? 'Tool'}: ${text(item.tool, 200) ?? ''}`, kind: 'other', state };
     case 'webSearch':
       return { type: 'tool', id, title: `Search the web: ${text(item.query, 300) ?? ''}`, kind: 'fetch', state };
     default:
@@ -88,6 +88,7 @@ function formReply(schema: unknown, answers: AgentReply['answers']): Record<stri
 }
 
 type Turn = {
+  stopping?: boolean;
   end(end: AgentEnd): void;
   id?: string;
   message: string;
@@ -129,7 +130,7 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
     const body = record(params);
     const thread = threads.get(String(body.threadId));
     const turn = thread?.turn;
-    if (!thread || !turn)
+    if (!thread || !turn || turn.id && typeof body.turnId === 'string' && body.turnId !== turn.id)
       return;
     const { handler } = thread;
     switch (method) {
@@ -162,7 +163,7 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
       }
       case 'item/reasoning/summaryTextDelta':
         if (typeof body.delta === 'string')
-          handler.event({ type: 'thought', text: body.delta });
+          handler.event({ type: 'signal', kind: 'summary', source: 'Codex', text: body.delta });
         return;
       case 'thread/tokenUsage/updated':
         turn.usage = usageOf(body.tokenUsage);
@@ -171,6 +172,8 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
       case 'turn/completed': {
         const ended = record(body.turn);
         if (turn.id && ended.id !== turn.id)
+          return;
+        if (turn.id && typeof ended.id === 'string' && ended.id !== turn.id)
           return;
         thread.turn = undefined;
         turn.end(ended.status === 'completed' ? { outcome: 'completed', usage: turn.usage } : ended.status === 'interrupted' ? { outcome: 'stopped', usage: turn.usage }
@@ -273,12 +276,16 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
       const id = text(record(body.thread).id, 400);
       if (!id)
         throw new AgentFailure('incompatible', `${label} started a conversation without an identity. Update the agent.`);
+      if (threads.get(id)?.turn)
+        throw new AgentFailure('failed', 'This thread already owns an active run.');
       const thread: Thread = { handler, streamed: new Set() };
       threads.set(id, thread);
       return {
         id, continued, model: text(body.model, 200), modes: [], permission: permissionOf(body),
         send(message: AgentMessage, sent: () => void): Promise<AgentEnd> {
           return new Promise(resolve => {
+            if (thread.turn || threads.get(id) !== thread)
+              throw new AgentFailure('failed', 'This thread is busy or has changed.');
             const turn: Turn = { end: resolve, message: '' };
             thread.turn = turn;
             thread.streamed = new Set();
@@ -289,6 +296,8 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
             sent();
             answer.then(result => {
               turn.id = text(record(record(result).turn).id, 400);
+              if (turn.stopping && turn.id && thread.turn === turn)
+                void peer.call('turn/interrupt', { threadId: id, turnId: turn.id }, answerMs).catch(() => undefined);
             }, (error: unknown) => {
               if (thread.turn === turn)
                 thread.turn = undefined;
@@ -300,7 +309,10 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
           throw new AgentFailure('incompatible', `${label} keeps its permissions in its own settings.`);
         },
         async stop() {
-          if (thread.turn?.id)
+          if (!thread.turn || thread.turn.stopping)
+            return;
+          thread.turn.stopping = true;
+          if (thread.turn.id)
             await peer.call('turn/interrupt', { threadId: id, turnId: thread.turn.id }, answerMs);
         }
       };

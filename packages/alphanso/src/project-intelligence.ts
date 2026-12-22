@@ -1,5 +1,8 @@
+import { projectInsight } from './project-insight.js';
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
+import { releaseEvidence } from './release-evidence.js';
+import { versionFindings } from './version-comparison.js';
 import { projectLineFacts } from './project-relationships.js';
 import type { ProjectPackages, ProjectRelationship } from './project-relationships.js';
 
@@ -26,6 +29,8 @@ export type ProjectIndex = {
   partial: boolean;
 };
 export type ProjectInvestigation = {
+  /** Direct comparison of this snapshot's recorded values, before ranking other files. */
+  comparison?: string;
   identity: string;
   question: string;
   findings: readonly ProjectFinding[];
@@ -216,7 +221,14 @@ export function investigateProject(index: ProjectIndex, question: string, change
   if (focus && !index.sources.has(focus))
     throw new Error('The chosen file is no longer in the project. Refresh the investigation.');
   const changed = new Set(changes.map(change => change.path));
-  const ranked = rankedFindings(index, question, changed);
+  const comparison = releaseEvidence(index, question)?.comparison;
+  const releases = versionFindings(index, question);
+  const leads = releases ? [] : projectInsight(index, question).sources.filter(item =>
+    !['Matching path', 'Matching source text', 'Matching declaration'].includes(item.reason));
+  const ranked = releases?.slice(0, 12) ?? [
+    ...leads.map(item => ({ ...item, excerpt: '' })),
+    ...rankedFindings(index, question, changed).filter(item => !leads.some(lead => lead.path === item.path))
+  ].slice(0, 12);
   // A chosen file leads the findings, whatever else its question happens to match.
   const findings = focus ? [ranked.find(finding => finding.path === focus) ?? { path: focus, line: 1, reason: 'Chosen file', excerpt: '' },
     ...ranked.filter(finding => finding.path !== focus)].slice(0, 12) : ranked;
@@ -228,7 +240,7 @@ export function investigateProject(index: ProjectIndex, question: string, change
   const impactIndex = absent.length ? indexProject([...index.paths, ...absent], [...index.sources.values()], index.partial) : index;
   const impact = impacts(impactIndex, starting);
   return {
-    identity: index.identity, question, findings, changes: changes.slice(0, 30), impact: impact.slice(0, 24),
+    identity: index.identity, ...(comparison ? { comparison } : {}), question, findings, changes: changes.slice(0, 30), impact: impact.slice(0, 24),
     checks: checksFor(index, starting, impact), sourcesRead: index.sources.size, relationships: index.relationships, partial: index.partial
   };
 }

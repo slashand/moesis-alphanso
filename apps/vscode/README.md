@@ -1,12 +1,10 @@
 # Moesis for VS Code
 
-> This guide describes the **26.1219.3 source edition**. For Marketplace version 26.1222.2, follow [Getting started](../../docs/getting-started.md). Free local work in that version does not require a Moesis account.
-
 Moesis is an engineering workbench for VS Code, powered by Alphanso. **Your coding agent finished. Did it accomplish what you asked?** Moesis answers that from your saved files, your history and checks that really ran.
 
 You keep the coding agent you already use, with its own account, model, tools and permissions. Moesis hands it your message, draws your project while it works, and then states what the change reached, which earlier results no longer hold, what is verified now and which teams own the rest. If you prefer, add a provider of your own and work with its models in the same place. Moesis asks it only when you send a message, and Alphanso never uses it.
 
-You can explore projects on your computer without an account. To start new work, sign in: a Moesis account holds your plan and keeps your Free project with you on every computer on which you sign in.
+Start working immediately with your own coding agent or model provider. No Moesis account is required for Free local development. Sign in when you want account-connected features or a paid plan.
 
 ## Contents
 
@@ -30,7 +28,7 @@ VS Code lists **Get started with Moesis** on its Welcome page, with a picture fo
 2. Open a folder you already trust. Leave unfamiliar workspaces in Restricted Mode.
 3. Wait for the first read to finish. The sidebar says "The whole project was read."
 4. Explore the project: open the map, its files and their relationships. No account is needed.
-5. To start work, choose **Sign in** at the top of the sidebar. On the Free plan, then choose **Use this project**.
+5. Look for **What would you like to work on?** in the sidebar. Free local work starts here without registration.
 6. Choose your coding agent or work profile with the person button beside the box. Moesis lists the agents it finds on this computer. Sign in with the agent itself first, as you would without Moesis. To use a model of your own provider, see [Your own providers](#your-own-providers).
 7. Type what you want in the box and press **Enter**.
 
@@ -44,7 +42,7 @@ VS Code lists **Get started with Moesis** on its Welcome page, with a picture fo
 
 ## Features
 
-The first ten are the features of Moesis Free, under the names used on the plans page. They run on your computer, with or without a coding agent. Exploring needs no account; investigations and checks need one, and on Free they run in [your active project](#your-free-project).
+The first ten are the features of Moesis Free, under the names used on the plans page. They run on your computer, with or without a coding agent. Local investigations and checks are available in every trusted workspace.
 
 ### Interactive 3D project architecture
 
@@ -101,8 +99,12 @@ See [the composer controls](https://moesis.dev/docs/conversation), [agent runs a
 
 - Moesis knows Claude Code, Cline, Codex and Qwen Code when they are installed. **Coding agents** in the engineering records adds any other that speaks the Agent Client Protocol or one of the two other listed protocols.
 - The agent uses its own account, model, settings and tools. Where it offers modes, such as asking before each edit, the lock button lists them.
+- Conversation groups each progress update with the tools the agent reported next. Expand the step summary to review them after the answer arrives. A time starting with **+** tells you when a step began relative to the start of the message.
+- **IN** shows the command or step description. **OUT** shows the reported state and, while the message is active, a preview of recent command output when available. **Continuation** marks the next agent update. Moesis keeps the step description and state in history and drops the live command preview.
+- When Qwen Code asks a question, read the choices above the composer. Select an option or enter your own answer. Checkboxes allow multiple selections. **Submit answer** becomes available when every question has an answer. **Cancel** returns no answers.
+- **This phase** measures time since the last change of activity reported to Moesis. **Total** includes preparation, tool use, waits and approvals. An agent can be silent between reports. These clocks cannot measure the provider's compute time or charges.
 - Typing, voice input, opening an objective or restarting VS Code never sends anything. A message whose end is unknown is never sent again by itself.
-- Files that you attach go along by name, and the agent reads them itself. With **Create handoff**, another agent can carry on with the objective, its decisions and the evidence.
+- Project files that you attach go along by name, and the agent reads them itself. Pictures and documents that you add from elsewhere go along as described under the composer, once, and are not kept with the conversation. With **Create handoff**, another agent can carry on with the objective, its decisions and the evidence.
 - **Copy** stands below each message at the left, and **Copy**, **Save** and **Delete** below each answer. Point at a block of code, a step or the output of a command to copy only that. Answers stay on this computer until you delete them. The agent keeps its own history.
 - If reading the project fails, the answer is shown all the same.
 
@@ -130,9 +132,9 @@ When an agent or a work profile has changed files, Alphanso adds a report below 
 - **What still uses the old form:** a consumer that reads a response field which the change removed.
 - **What is verified:** how many of the affected parts were reached by checks that pass on the files as they are now, and which teams own the rest.
 - **Whether it happened before:** a similar failure, what caused it, how it was resolved and which change brought it back.
-- **What the agent claimed:** a place that does not exist, a change that is not there, or tests that no record supports. **Ask the agent to correct this** prepares the message, and you send it.
+- **What the agent claimed:** Alphanso flags mismatched line references in indexed files and named checks whose recorded failures contradict a passing claim. Review a suggested correction before sending it.
 
-Write what must be true under **Requirements** of an objective to get an answer for each one. Without requirements or checks the report says "Not shown yet". It never says that software is correct.
+The report counts affected parts. A reply can say “11/11 tests pass” while the report shows **0 of 1** if the recorded checks do not cover the changed screen. Open **Evidence and checks** to inspect the files each check covers. Under **Requirements**, add an observable outcome such as “The sales table still opens a receipt when I select a row.”
 
 ### Skills from repeated work
 
@@ -158,22 +160,29 @@ When you ask for the same thing three times, or your agents run the same command
 
 ### Files and commands in a question
 
-- **+** opens **Attach file** and **Mention file**. It writes nothing in the box.
-- **Attach file** uses the system's file chooser and takes one saved file of the project. The investigation starts from that file. If it changes before you send the question, choose it again.
-- **Mention file**, or typing **@**, lists files and folders above the box. Arrow keys move, **Enter** or **Tab** chooses, a folder opens, and **Escape** closes the list.
+- **+** opens **Import a reference**, **Attach project file** and **Mention file**. It writes nothing in the box.
+- **Review what you share.** Prepare an editable screenshot brief, selected document excerpt or plain text locally. In a direct conversation open **Evidence → Context** to compare original and prepared request bytes. A repeated project block can be replaced only when a complete copy remains. For supported saved CSV or TSV files, enable **Moesis › Context: Review Excerpts** in Settings to review line ranges for a specific numbered record in Discuss. Sharing an imported reference applies to one message. Its answer may still quote it. Installed agents control their own requests. Free includes these local features and requires no Moesis sign-in. Your provider can still charge for the work you send.
+- **Paste or drop a file.** Paste a picture or a file into the message box of the sidebar or the editor, or drop it there with **Shift** held. It becomes a chip above your text and goes along once, with the next message you send. **Import a reference** opens the file chooser for the same thing.
+- **What can be added:** PNG, JPEG, GIF and WebP pictures, PDF, Word (DOCX), Excel (XLSX), PowerPoint (PPTX) and common text and source files. Up to eight files and 16,000 characters of text go along with one message. Programs, archives, older Office formats, files with macros and files named like keys or credentials are refused, and Moesis says why.
+- **Look before you send.** Select a chip to see exactly what goes along. Drag over a picture to send only a part of it. Choose one sheet or slide, or shorten the text. A document that does not fit asks you to choose the part.
+- **Pictures.** Alphanso prepares an editable design brief on this device. Open the chip or press Send to review an unconfirmed picture. Drag over the area of interest and check the estimates. **Use brief only** shares the filename and reviewed words. For a close match, select **Send the picture itself** and choose **Use picture + brief**. Review the chip and press Send. A compatible recipient gets the crop inside the message. A coding agent that can only read files gets a copy under `.moesis/attachments`, which Git ignores. A PDF always goes as such a copy, and only to a coding agent.
+- **Design details** offers CSS tokens, a reusable JSON profile and a local comparison. Compare the selected crop with a second screenshot, or load a profile as the baseline. The second file stays local. Use equal image dimensions for pixel differences. Colors, grids and text sizes are estimates. Check the application’s behavior separately.
+- **Attach project file** uses the system's file chooser. A saved source of the project goes along by its path, and the investigation starts from it. If it changes before you send the question, choose it again. Any other file you pick there is read like one that was pasted.
+- **Mention file**, or typing **@**, lists files and folders above the box. Arrow keys move, **Enter** or **Tab** chooses, a folder opens, and **Escape** closes the list. `@src/menu/` and `@src\menu\` mean the same, and a name with spaces is quoted for you. **@** finds files of this project only.
+- **When something cannot be added,** a red bar on top of the message box names the file and the reason. You can select its text, copy it with its button, or dismiss it. Your message and the other files stay.
 - Only files that Moesis indexes can be chosen. Ignored files, private settings files, pictures and files outside the project cannot.
 - **All commands**, or typing **/**, lists project pages and activity.
 
 ### Several objectives at the same time
 
-- **+** in the sidebar and on the page open another tab. A new question from the sidebar gets its own tab too. A follow-up stays in the tab of its objective.
+- **+** in the sidebar and on the page open another tab. A sidebar message continues the selected objective. Use **+** to start a separate conversation.
 - Choose an objective in the sidebar to show it. **Ctrl** or **Cmd** and a click opens it in another tab.
 - Under its title, the sidebar says whether a message is on its way, answered or not sent yet, and by which agent.
 - Closing a tab keeps its objective. After a restart each tab returns with its own.
 
 ### Agent, permission and team profiles
 
-- Every objective has its own agent. The person button in the project editor changes it for that tab, and the one in the sidebar is for new objectives.
+- Every objective has its own agent. The person button changes the selected objective and sets the profile for new objectives in this project. Other conversations keep their agents.
 - The lock button has two parts. The modes of the agent belong to the agent. **Checks by Alphanso** says whether a check runs after your approval or not at all, for this project in every window.
 - **Team profiles** are published by an administrator of your workspace: which agent to use, under which alias, and how it signs in. They carry no key, address or model and give nobody access. Choose one where you choose your agent.
 - Every directory of profiles is signed. If a team signs with another key, Moesis asks you to compare its fingerprint with the administrator first. Where no account service is allowed, import the signed files on the Coding agents page.
@@ -206,9 +215,9 @@ When you ask for the same thing three times, or your agents run the same command
 - Every objective is saved with its findings, checks and evidence. Follow-up objectives are added to the same session.
 - Saved objectives can be reopened and filtered in the sidebar.
 
-### One active project
+### Local projects
 
-- The Free plan includes one active project, where new work starts. You choose it once, and it stays with your account. See [Your Free project](#your-free-project).
+- Work in every trusted project with your own provider or coding agent. [Local Free](#your-free-project) keeps each conversation on this computer.
 - Moesis shows the project open in the window. In a workspace with several folders, a project selector inside Moesis switches between them.
 - Projects you used before are listed as "Recent, not open here".
 
@@ -371,7 +380,7 @@ If the reply is lost, **Check for the answer** fetches it without running the re
 
 ### Sign in from the editor
 
-1. Open the Moesis sidebar and choose **Sign in**.
+1. Open the account menu in the Moesis sidebar and choose **Sign in**.
 2. The sidebar shows a short code, such as `6ZDM-DX3D`, and your browser opens the Moesis account site.
 3. Sign in on the site if asked. Check that the code on the page matches the code in the editor, then choose **Approve**.
 4. Return to the editor. It finishes signing in by itself within a few seconds.
@@ -381,36 +390,23 @@ Nothing is typed into the editor, and no password leaves the account site. A cod
 ### What the account changes
 
 - Your initial at the top of the sidebar opens your account: email, plan, **Legal and privacy** and **Sign out**. A plan bought on the account site reaches the editor the next time it checks, usually within a minute.
-- If the account service cannot be reached, the sidebar says so and shows the last email and plan it knew. A paid plan confirmed earlier keeps working. On Free, you can browse and read saved work until the connection returns.
+- If the account service cannot be reached, the sidebar says so and shows the last email and plan it knew. A paid plan confirmed earlier keeps working. Free local work remains available in trusted folders.
 - The owner or an administrator of a workspace finds its members under **See Moesis as**, in the account menu of the sidebar and behind the plan in the header of the project page. Choose one to see the plan, features and views that this member has, here and on the website. Nothing can be changed meanwhile. It ends after eight hours or with **Back to my plan**.
 - Plans, prices, purchases and invoices are handled on the Moesis website and account site. The editor never sells or negotiates anything.
 
 ### Your Free project
 
-Moesis Free includes one project, registered to your account rather than to a computer.
+Free works locally in every trusted project. Opening a folder sends nothing. You supply your own agent, provider account or local model. Slashand supplies no model credits.
 
-- Opening a folder uses nothing. When you are ready to start, choose **Use this project** in the sidebar, the project editor or the records page. Moesis never chooses one for you.
-- A project is recognized by its Git remote, so another clone, folder or computer finds the same project. A folder without a remote gets its own identity on this computer.
-- Only a fingerprint of that identity is sent. The repository's name, address and folder stay on your computer.
-- Reinstalling, unlinking a computer or signing in somewhere new keeps your registration. Working in several projects needs a paid plan.
-- You can use as many coding agents as you like. They are yours, and they never count toward the Free project.
-- A paid plan covers every project and keeps your Free registration for later.
-- If a paid plan ends, the project you registered earlier is active again. If you never registered one, choose one then.
+Send a follow-up from the open conversation or the sidebar. The sidebar continues the last objective in that project. Choose **New objective** for a separate conversation. Each objective remembers its profile. A deliberate profile choice also becomes the default for new objectives in this project. Installed means Moesis found the agent. The agent still controls authentication.
 
-In any other project, Free works like this:
+Both empty composers can preview a local follow-up. A saved layout change can prompt a desktop and mobile check even without a matching test. Tab or **Insert** copies the suggestion into an editable draft. Escape dismisses it. Turn off `moesis.composer.suggestions` to hide previews without changing automatic context. The changed-file list also compares saved content with the end of the turn. A match verifies the saved edit only.
 
-| Action | Active project | Other projects |
-| --- | --- | --- |
-| Browse and edit source in VS Code | Yes | Yes |
-| Read, copy and remove saved objectives, findings and evidence | Yes | Yes |
-| Stop a message or a check | Yes | Yes |
-| Choose and add coding agents | Yes | Yes |
-| Start investigations and checks | Yes | No |
-| Read the whole project, show its map and make new reports | Yes | No |
-| Send messages to coding agents from Moesis | Yes | No |
+The arrow spins only while Moesis accepts your message. During a run, Enter stages a separate follow-up locally. Open the conversation to review, edit, remove or inject staged text. Inject requires a supported input window. After turn starts a new message and may use credits. A missing receipt leaves delivery unconfirmed. Check the original session before retrying.
 
-To move your Free project, open the other project and choose **Move Free project**, then **Send the request**. Slashand reviews each move, and your current project stays active until yours is approved. Moesis does not send the request while an agent or a check in this editor is still working. Nothing on your computer is deleted by a move: the earlier project becomes one you can browse and read.
-- Each linked computer is named after the computer, so you can tell them apart on the account site.
+In **On deck**, enable Alphanso to check existing and new staged messages from either composer for the current turn. A complete answer cites the saved file and revision and cancels any pending injection of that message. If the files only offer clues, Alphanso shows them and keeps your delivery choice. **Answer locally** withdraws a pending injection for a manual check. If the agent finishes before pickup, you can check the held message again or review it as a follow-up. Local checks are Free and make no model requests.
+
+Layers controls the automatic brief. Turning it off still lets a connected agent ask for permitted project tools. Agent permissions and Checks by Alphanso are independent. Stop applies only to the indicated run. Local cancellation cannot confirm remote billing.
 
 ### Plans
 
@@ -494,10 +490,9 @@ Open the Command Palette and type "Moesis".
 | --- | --- |
 | "Open VS Code and sign in" opens VS Code and nothing else happens | The installed Moesis is older than 0.9.3. Update it, or open the Moesis sidebar and choose **Sign in**. |
 | "Moesis now signs in at ..." | Expected after using the link from another Moesis account site. The editor switched to that site and is signing you in there. |
-| "The account service cannot be reached" | You can browse and read saved work, and a paid plan confirmed earlier keeps working. Choose **Retry** in the sidebar later. |
-| "Sign in to start new work" | Exploring needs no account, but investigations, checks and coding agents do. Choose **Sign in**. |
-| "Your Free project is already active" | Another project holds your Free plan. Open that project, ask to move it here with **Move Free project**, or choose **View plans**. |
-| "Reconnect to verify your active project" | Free confirms your project before new work starts. Choose **Check again** when you are online. |
+| "The account service cannot be reached" | Free local work remains available in trusted folders. Choose **Retry** in the sidebar later. |
+| "Authentication required" | Sign in with your selected coding agent or check its credentials. For a direct provider, check its key in Providers. |
+| Workspace trust is required | Review the project before enabling work. Leave unfamiliar folders in Restricted Mode. |
 | "The Terms of Use need your agreement" | Open your account at the top of the sidebar and choose **Review the Terms**. Browsing and saved work keep working meanwhile. |
 | "The sign-in was not confirmed in time" | The code expired after ten minutes. Choose **Sign in** again. |
 | "No coding agent was found on this computer" | Install one, or add its program under **Coding agents**. Then open the list beside the box again. |

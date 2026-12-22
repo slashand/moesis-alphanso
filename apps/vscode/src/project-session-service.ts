@@ -6,6 +6,7 @@ import type {
   ProjectSessionStrategy
 } from '@moesis/alphanso/project-workspace';
 import { indexProject } from '@moesis/alphanso/project-intelligence';
+import { search as searchMentions } from '@moesis/alphanso/project-mentions';
 import {
   EngineeringStore, investigateProject, projectCheckPlan, projectEvidenceState, projectReference, projectReviewPlan, questionFocus,
   resolveProjectHome, writeJsonAtomic
@@ -149,7 +150,8 @@ async function exists(path: string): Promise<boolean> {
   return stat(path).then(() => true, () => false);
 }
 
-async function nodeExecutable(): Promise<string | undefined> {
+/** Resolve the current configured local check runtime without starting it. */
+export async function nodeExecutable(): Promise<string | undefined> {
   const configured = vscode.workspace.getConfiguration('moesis.checks').get<string>('nodePath')?.trim();
   if (configured)
     return isAbsolute(configured) ? realpath(configured).catch(() => undefined) : undefined;
@@ -424,8 +426,10 @@ export function projectSessionService(context: vscode.ExtensionContext, intellig
    * objective the developer is in, unless `follow` is false. An attachment is compared with the file as it is saved now.
    */
   async function investigate(chosen: WorkspaceProject, sessionId: string | undefined, objective: string, strategy?: ProjectSessionStrategy, options: InvestigationOptions = {}): Promise<ProjectSession> {
-    const question = objective.trim().slice(0, maximumMessage);
-    if (!question)
+    if (objective.length > maximumMessage)
+      throw new Error('Shorten the message before sending it.');
+    const question = objective;
+    if (!question.trim())
       throw new Error('Describe the engineering objective to investigate.');
     if (!vscode.workspace.isTrusted)
       throw new Error('Trust this workspace to let Alphanso read the project.');
@@ -442,7 +446,7 @@ export function projectSessionService(context: vscode.ExtensionContext, intellig
       throw new AttachmentChanged();
     const previous = sessionId ? (await read(chosen, sessionId))?.investigations.at(-1) : undefined;
     // `@path` mentions name project sources; the search reads them as plain paths, and the record keeps what was typed.
-    const searched = question.replace(/(^|\s)@(?=\S)/g, '$1');
+    const searched = searchMentions(question).replace(/(^|\s)@(?=\S)/g, '$1');
     const focus = attachment?.path ?? options.focus ?? (options.whole ? undefined : questionFocus(current, searched, previous));
     const changes = intelligence.changesFor(chosen.folder) ?? [];
     const report = investigateProject(current, searched, changes, focus);
@@ -587,6 +591,14 @@ export function projectSessionService(context: vscode.ExtensionContext, intellig
 
   return {
     addProject, boundary: boundary.event, changed: changed.event, decide, engineering, evidenceViews, homes, index, indexChanged: indexChanged.event, indexView, investigate, lastSession, legacyObjectives, list,
+    /** Only a complete in-memory snapshot currently available to this project. Never start a scan for a placeholder. */
+    currentIndex(chosen: WorkspaceProject): ProjectIndex | undefined {
+      if (!vscode.workspace.isTrusted || work.discovery(chosen) !== 'allowed')
+        return;
+      const status = intelligence.status(chosen.folder);
+      if (status.state !== 'updating' && status.project && !status.project.index.partial)
+        return status.project.index;
+    },
     noteShown, project, projects, read, recentProjects, reconcile, rememberSession, require, run, select, storage,
     inspectableEvidence: async (chosen: WorkspaceProject, path: string) => {
       const base = sessions().directory(chosen.identity);

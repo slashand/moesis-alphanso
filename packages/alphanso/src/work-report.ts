@@ -49,7 +49,9 @@ export type AffectedComponent = Readonly<{
   checks: readonly string[];
   owners: readonly string[];
   /** One file of it that no passing check reaches. */
-  open?: string
+  open?: string;
+  /** Why it is not verified, in one sentence. A verified part has none. */
+  why?: string
 }>;
 
 /** The answer to "did it accomplish what you asked", as far as the recorded evidence goes. */
@@ -126,12 +128,20 @@ export function affectedComponents(index: ProjectIndex, changed: readonly string
   const groups = new Map<string, string[]>();
   for (const path of affected)
     groups.set(componentOf(path), [...groups.get(componentOf(path)) ?? [], path]);
+  const lapsed = standings.filter(item => item.state === 'stale' && recipes.has(item.key)).map(item => ({ ...item, files: filesOf(index, recipes.get(item.key)!) }));
   return [...groups].map(([id, files]): AffectedComponent => {
     const own = settled.filter(item => files.some(path => item.files.has(path)));
     const uncovered = files.filter(path => index.sources.has(path) && !own.some(item => item.state === 'passed' && item.files.has(path)));
+    const failed = own.find(item => item.state === 'failed');
+    const earlier = lapsed.find(item => files.some(path => item.files.has(path)));
+    const why = failed ? `${failed.label} failed on the files as they are now.`
+      : own.length && uncovered.length ? `A check passed, but none that passes reaches ${uncovered[0]}${uncovered.length > 1 ? ` and ${uncovered.length - 1} more` : ''}.`
+        : own.length ? undefined
+          : earlier ? `${earlier.label} ran on an earlier version of the files.`
+            : `Alphanso has no current check result covering ${uncovered[0] ?? files[0]}${uncovered.length > 1 ? ` and ${uncovered.length - 1} more` : ''}.`;
     return {
       id, application: applicationComponent(id), changed: files.filter(path => starting.includes(path)).length, files: files.length, checks: own.map(item => item.label),
-      owners: [...new Set(files.flatMap(path => owners.of(path)?.owners ?? []))].slice(0, 10), ...(uncovered.length ? { open: uncovered[0] } : {}),
+      owners: [...new Set(files.flatMap(path => owners.of(path)?.owners ?? []))].slice(0, 10), ...(uncovered.length ? { open: uncovered[0] } : {}), ...(why ? { why } : {}),
       state: own.some(item => item.state === 'failed') ? 'failed' : !own.length ? 'open' : uncovered.length ? 'partly' : 'verified'
     };
   }).sort((left, right) => right.changed - left.changed || right.files - left.files || left.id.localeCompare(right.id));
@@ -186,7 +196,7 @@ function coverageStatements(components: readonly AffectedComponent[]): WorkState
   const result = [statement('verified', !open.length ? 'good' : verified ? 'neutral' : 'attention', !open.length ? 'Every affected part passed a check on the files as they are now.' :
     components.length === 1 ? `The affected part has ${verified ? '' : 'not '}been verified against the current files.`
       : `${verified ? capital(spelled(verified)) : components.length === 2 ? 'Neither' : 'None'} of the ${spelled(components.length)} affected parts ${verified > 1 ? 'have' : 'has'} been verified against the current files.`,
-    'A part counts when checks that pass now reach every affected source file in it. A build of the whole project does not count.', open.map((item): ReportLink => ({ kind: 'component', label: item.id, path: item.open ?? item.id })))];
+    'A part is verified when a check that passes now runs the files that changed in it, or the files that use them. A build of the whole project is left out on purpose: it shows that the code still compiles, and says nothing about whether the changed lines do what you asked.', open.map((item): ReportLink => ({ kind: 'component', label: item.id, path: item.open ?? item.id })))];
   const teams = [...new Set(open.flatMap(item => item.owners))];
   if (!teams.length)
     return result;
@@ -229,7 +239,7 @@ function criteriaStatement(criteria: readonly CriterionStanding[]): WorkStatemen
     criteria.filter(item => item.evidenceId).map(item => ({ kind: 'check', label: item.text.slice(0, 80), sessionId: item.sessionId, evidenceId: item.evidenceId })));
 }
 
-function verdictOf(components: readonly AffectedComponent[], standings: readonly CheckStanding[], criteria: readonly CriterionStanding[], changed: number, attention: boolean): WorkReport['verdict'] {
+function verdictOf(components: readonly AffectedComponent[], standings: readonly CheckStanding[], criteria: readonly CriterionStanding[], changed: number, attention: boolean, reply: string): WorkReport['verdict'] {
   if (!changed)
     return { state: 'nothing', title: 'No saved file changed', text: 'The message ended without a change to the files that Moesis reads.' };
   const unmet = criteria.find(item => item.state === 'not-met');
@@ -242,8 +252,14 @@ function verdictOf(components: readonly AffectedComponent[], standings: readonly
   if (!components.length)
     return { state: 'nothing', title: 'No source file changed', text: `${capital(count(changed, 'supporting file is', 'supporting files are'))} different: a test, documentation or a setting of your agent.` };
   const open = components.filter(item => item.state !== 'verified').length;
-  if (open || attention)
-    return { state: 'open', title: 'Not shown yet', text: open ? `No check that passes now covers ${open === components.length ? 'what the change affects' : `${spelled(open)} of the ${spelled(components.length)} affected parts`}.` : 'The checks pass, and something below needs a look.' };
+  if (open) {
+    const reported = /\b\d+(?:\s*\/\s*\d+)?\s+(?:tests?|checks?|passed)\b/i.test(reply);
+    const text = 'Alphanso needs passing checks that cover the affected files.' +
+      (reported ? ' A test count in a reply alone cannot establish coverage.' : '');
+    return { state: 'open', title: 'Not shown yet', text };
+  }
+  if (attention)
+    return { state: 'open', title: 'Not shown yet', text: 'The checks pass, and something below needs a look.' };
   return criteria.length ? { state: 'verified', title: 'Yes, as you defined it', text: 'Every requirement of this objective has current evidence, and every affected part is verified.' } :
     { state: 'open', title: 'The checks pass', text: 'Every affected part is verified. Write down what you asked as requirements to see whether the work meets it.' };
 }
@@ -264,7 +280,8 @@ export function workReport(facts: WorkFacts): WorkReport {
     ...lessons.filter(item => paths.has(item.path)).slice(0, 2).map(lesson => statement('lesson', 'neutral', lesson.text, 'Counted from earlier messages and recorded runs of this project.', [fileLink(lesson.path)]))
   ]).filter(item => item !== undefined);
   return {
-    verdict: verdictOf(components, standings, criteria, changed.length, statements.some(item => item.kind === 'interface' || item.kind === 'invalidated')), statements, components, changed: changed.length, observedUtc: now.toISOString(), partial: index.partial
+    verdict: verdictOf(components, standings, criteria, changed.length, statements.some(item => item.kind === 'interface' || item.kind === 'invalidated'), turn.answer?.text ?? ''),
+    statements, components, changed: changed.length, observedUtc: now.toISOString(), partial: index.partial
   };
 }
 
@@ -277,31 +294,25 @@ export function reviewAgentAnswer(answer: string, index: ProjectIndex, changed: 
   state: string
 }>[]): AnswerReview {
   const citations = new Map<string, boolean>();
-  const unknown = new Set<string>();
-  const before = new Set(changed?.map(item => item.path));
-  for (const [, path, line] of answer.matchAll(/(?:^|[\s(`["'])((?:[\w@.-]+\/)+[\w@.-]+\.[a-z][a-z\d]{0,7})(?:(?::|#L)(\d{1,7}))?(?=$|[\s)`\]"',;:.!?-])/gim)) {
-    const local = path.replace(/^\.\//, '');
-    const source = index.sources.get(local);
-    if (line)
-      citations.set(`${path}:${line}`, Boolean(source && Number(line) >= 1 && Number(line) <= source.text.split('\n').length));
-    else if (!index.paths.has(local) && !before.has(local) && !/^(?:www\.|\.)|(?:^|\/)(?:node_modules|dist|out|build|target|coverage)\//.test(local))
-      unknown.add(path);
+  // Only compare line references in indexed text. An ignored database or generated file may exist.
+  for (const [, path, first, last] of answer.matchAll(/(?:^|[\s(`["'])((?:[\w@.-]+\/)*[\w@.-]+\.[a-z][a-z\d]{0,9})(?::|#L)(\d{1,7})(?:[-–]L?(\d{1,7}))?(?=$|[\s)`\]"',;:.!?|])/gim)) {
+    const source = index.sources.get(path.replace(/^\.\//, ''));
+    if (source) {
+      const end = Number(last ?? first);
+      citations.set(path + ':' + first + (last ? '-' + last : ''), Number(first) > 0 && end >= Number(first) && end <= source.text.split('\n').length);
+    }
   }
   const unmatched = [...citations].filter(([, found]) => !found).map(([citation]) => citation);
   const notes: AnswerNote[] = [];
   const note = (text: string, request: string) => notes.push({ text, request });
   if (unmatched.length)
     note(`${unmatched.length === 1 ? 'One citation does' : `${unmatched.length} citations do`} not match the saved files: ${list(unmatched)}.`, 'Check the lines you cited against the saved files.');
-  if (unknown.size)
-    note(`It names ${unknown.size === 1 ? 'a file' : 'files'} that the project index does not have: ${list([...unknown])}.`, `These files are not in the project: ${list([...unknown])}. Name files that exist, or create the missing ones.`);
-  const failed = checks.filter(check => check.state === 'failed');
-  if (failed.length)
-    note(`A current check failed: ${list(failed.map(check => check.label))}.`, `The check "${failed[0].label}" fails on the current files. Find out why and correct it.`);
   // A sentence that denies or plans something claims nothing.
   const claims = answer.replace(/\b(?:not|never|no|haven't|hasn't|isn't|cannot|can't|unless|until|once|if|should|before)\b[^.\n]{0,80}/gi, '');
-  if (!checks.some(check => check.state === 'passed') && /\b(?:(?:tests?|checks?) (?:are |now |all )?pass(?:ed|ing|es)?|(?:fully|100\s?%) (?:complete|working|functional|implemented|tested)|production[- ]ready|ready (?:to|for) (?:ship|release|launch|production|use)|verified|works (?:now|as expected|correctly))\b/i.test(claims))
-    note('It says that the work is tested or complete. Alphanso has no check that passes on the current files.', 'Show which check proves that the work is complete.');
-  if (changed && !changed.length && /\bI(?:'ve| have)? (?:just |also |now )?(?:added|changed|created|edited|fixed|implemented|patched|refactored|removed|renamed|rewrote|updated|wrote)\b/i.test(claims))
-    note('It says that it changed something. No saved file is different.', 'You said that you changed something, and no saved file is different. Check whether the change was written.');
+  const failed = checks.filter(check => check.state === 'failed' && claims.toLowerCase().includes(check.label.toLowerCase()));
+  if (failed.length && /\b(?:passed|passing|passes)\b/i.test(claims))
+    note('A named check failed on the saved files: ' + list(failed.map(check => check.label)) + '.', 'Compare the reported result with the current failed check.');
+  if (changed && !changed.length && !index.partial && /\bI(?:'ve| have)? (?:just |also |now )?(?:created|edited|patched|refactored|removed|renamed|rewrote|updated|wrote) (?:the |a )?(?:file\b|`?[\w./-]+\.\w+)/i.test(claims))
+    note('No difference was observed in monitored files during this turn.', 'Which files did you write, and where were they saved?');
   return { matched: citations.size - unmatched.length, total: citations.size, notes };
 }

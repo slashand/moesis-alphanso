@@ -1,7 +1,11 @@
+import { decodeDeck, OnDeck } from './on-deck.js';
+import type { DeckRequest, Destination } from './on-deck.js';
+import { contextPreview, decodePreview } from './context-preview.js';
+import type { ContextPreview } from './context-preview.js';
 import { visibleWorkflow } from './composer-activity.js';
 import type { AgentPlans } from './agent-plans.js';
 import { randomUUID } from 'node:crypto';
-import { AgentTurnStore, AnswerReceiptStore, checkKey, checkStandings, continuesQuestion, criterionStandings, decidingRun, maximumCriteria, objectiveIssue, projectAnswer, projectMapLocate, projectMapView, projectReview, smallTalk, workGuide } from '@moesis/alphanso/project-workspace';
+import { AgentTurnStore, AnswerReceiptStore, checkKey, checkStandings, criterionStandings, decidingRun, maximumCriteria, objectiveIssue, projectAnswer, projectInsight, projectMapLocate, projectMapView, projectReview, smallTalk, versionRequest, workGuide } from '@moesis/alphanso/project-workspace';
 import type { CriterionInput, ProjectCheckRecipe, ProjectIndex, ProjectMapView, ProjectSession, SavedAnswerStore } from '@moesis/alphanso/project-workspace';
 import type { AgentStepResult } from '@moesis/alphanso';
 import { projectFile } from '@moesis/workspace/project-source';
@@ -11,10 +15,13 @@ import type { AccountView, ViewRole } from './account.js';
 import { managedReview } from './managed-review.js';
 import type { ManagedTransport } from './managed-review.js';
 import { agentConversations, projectBriefPreference, decodeTurn } from './agent-conversation.js';
-import type { TurnRequest, TurnSubject } from './agent-conversation.js';
+import type { TurnExtras, TurnRequest, TurnSubject } from './agent-conversation.js';
 import { composerMenu, decodeAttachment, decodeComposerMenu } from './composer-menu.js';
 import type { ComposerMenuRequest } from './composer-menu.js';
 import { localOnly } from './composer-service.js';
+import { ownProfileId } from './coding-agents.js';
+import { decodeReviewed, reviewedFor } from './reviewed-inputs.js';
+import type { ReviewedBatch } from './reviewed-inputs.js';
 import type { ComposerService } from './composer-service.js';
 import type { DictationEvent } from './dictation.js';
 import type { HandoffLine } from './engineering.js';
@@ -22,6 +29,7 @@ import { decodePalette, openPalette } from './project-commands.js';
 import type { PaletteRequest } from './project-commands.js';
 import { AttachmentChanged } from './project-session-service.js';
 import type { EvidenceView, ProjectAttachment, ProjectSessionService, StorageFacts, WorkspaceProject } from './project-session-service.js';
+import { editorAccess } from './editor-access.js';
 import { picturesSent } from './project-pictures.js';
 import type { Pictures } from './project-pictures.js';
 import { historyOf, projectAtlas } from './project-atlas.js';
@@ -81,6 +89,8 @@ type Submission = {
   session?: string;
   text: string;
   attachment?: ProjectAttachment;
+  /** What the developer added to the message, as the page handed it over. It is checked before anything is done with it. */
+  reviewed?: unknown;
   /** The developer left the handoff from the previous agent attached. */
   handoff?: boolean
 };
@@ -93,6 +103,8 @@ export type SubmissionResult = {
 
 /** The message contract accepted from the Moesis editor webview. Everything else is ignored. */
 type Request =
+  | ContextPreview
+  | DeckRequest
   | WorkRequest
   | ComposerMenuRequest
   | PaletteRequest
@@ -134,6 +146,9 @@ type Request =
     create: boolean;
     id: string;
     project: string
+  }
+  | {
+    type: 'addWebsite'
   }
   | {
     type: 'brief';
@@ -240,6 +255,10 @@ function decodeRequest(value: unknown): Request | undefined {
     return undefined;
   const message = value as Record<string, unknown>;
   switch (message.type) {
+    case 'deck':
+      return decodeDeck(message);
+    case 'contextPreview':
+      return decodePreview(message);
     case 'composerMenu':
       return decodeComposerMenu(message);
     case 'accountView':
@@ -263,6 +282,8 @@ function decodeRequest(value: unknown): Request | undefined {
         ? { type: 'saveAnswer', id: message.id, keep: message.keep, project: message.project, session: message.session } : undefined;
     case 'followUp':
       return { type: 'followUp', choose: message.choose === true };
+    case 'addWebsite':
+      return { type: 'addWebsite' };
     case 'brief':
       return typeof message.on === 'boolean' ? { type: 'brief', on: message.on } : undefined;
     case 'mapWidth':
@@ -326,7 +347,7 @@ function decodeRequest(value: unknown): Request | undefined {
       const attachment = message.attachment === undefined ? undefined : decodeAttachment(message.attachment);
       return text(message.text) && text(message.project, 64) && text(message.requestId, 64) && (message.session === undefined || text(message.session, 36)) &&
         (message.revision === undefined || Number.isSafeInteger(message.revision)) && (message.attachment === undefined || attachment)
-        ? { type: 'submit', project: message.project, requestId: message.requestId, revision: message.revision as number | undefined, session: message.session, text: message.text, attachment, handoff: message.handoff === true } : undefined;
+        ? { type: 'submit', project: message.project, requestId: message.requestId, revision: message.revision as number | undefined, session: message.session, text: message.text, attachment, reviewed: message.reviewed, handoff: message.handoff === true } : undefined;
     }
     case 'evidence':
     case 'reveal':
@@ -369,7 +390,7 @@ const checkWords: Record<CheckStatus, string> = {
 };
 
 /** The plan as a page names it, with what this person may see Moesis as. Nothing while there is no account or its answer is still on the way. */
-const planOf = ({ pictures, plan, state, viewAs }: AccountView) => plan && !['no-account', 'signing-in'].includes(state)
+const planOf = ({ pictures, plan, state, viewAs }: AccountView) => plan
   ? { name: viewAs?.viewing ? viewAs.name ?? plan : plan, viewing: Boolean(viewAs?.viewing), choices: viewAs, assigned: picturesSent(pictures), settled: state !== 'checking' && (state !== 'service-unavailable' || Boolean(viewAs)) } : undefined;
 
 const latestQuestion = (session: ProjectSession) => session.investigations.at(-1)?.question ?? session.objective;
@@ -415,6 +436,11 @@ function shell(webview: vscode.Webview, extension: vscode.Uri, nonce: string, pa
   <body data-platform="${process.platform === 'darwin' ? 'mac' : 'other'}"><div id="app" data-pane="${pane}" data-logo="${media('moesis-icon.png')}" aria-live="polite"><div class="top-progress" role="progressbar" aria-label="Loading the project"></div><p class="loading">Loading the project…</p></div>
   <script nonce="${nonce}" src="${media('icons.js')}"></script>
   <script nonce="${nonce}" src="${media('project-work.js')}"></script>
+  <script nonce="${nonce}" src="${media('vendor/sax.js')}"></script>
+  <script nonce="${nonce}" src="${media('project-mentions.js')}"></script>
+  <script nonce="${nonce}" src="${media('reference-readers.js')}"></script>
+  <script nonce="${nonce}" src="${media('alphanso-visual.js')}"></script>
+  <script nonce="${nonce}" src="${media('project-references.js')}"></script>
   <script nonce="${nonce}" src="${media('project-composer.js')}"></script>
   <script nonce="${nonce}" src="${media('project-turn.js')}"></script>
   <script nonce="${nonce}" src="${media('vendor/d3.min.js')}"></script>
@@ -445,6 +471,17 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
   /** Answers that the developer chose to keep. */
   savedAnswers(): SavedAnswerStore
 }) {
+  // The same webview delivery can arrive twice. Keep only opaque submission identifiers.
+  const submitted = new Set<string>();
+  function firstDelivery(id: string): boolean {
+    if (submitted.has(id))
+      return false;
+    if (submitted.size >= 1024)
+      submitted.delete(submitted.values().next().value!);
+    submitted.add(id);
+    return true;
+  }
+
   const dirtyState = new WeakMap<vscode.TextDocument, boolean>();
   const panels = new Set<PanelController>();
   let listening: PanelController | undefined;
@@ -482,17 +519,40 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
 
   let turnStore: AgentTurnStore | undefined;
   let turnHome = '';
-  const { enabled: briefs, set: shareBrief } = projectBriefPreference(context.globalState);
+  const { choice, enabled: briefs, set: shareBrief } = projectBriefPreference(context.globalState);
   const skills = projectSkills(context);
   const moving = new Map<string, NodeJS.Timeout>();
+  const deck = new OnDeck(context.workspaceState);
   const turns = agentConversations({
-    agents, briefs, composer, scope: links.scope, refresh: renderAll, working: intelligence.working,
+    deck,
+    async after({ project, session }, next, text) {
+      const visible = () => [...panels].find(panel => panel.panel.visible && panel.state.sessionId === session.id && panel.state.projectIdentity === project.identity);
+      const selected = await composer.selection(project.identity, { session });
+      if (!visible() || turns.waiting(session.id) || next.target.scope !== links.scope() || selected.profileId !== next.target.profile ||
+        selected.permission !== next.target.permission || selected.agentId !== next.target.agent || !vscode.workspace.isTrusted || !work.permitted(project))
+        return false;
+      const current = await service.read(project, session.id);
+      if (!current || current.investigations.at(-1)?.id !== session.investigations.at(-1)?.id)
+        return false;
+      const result = await investigate({ project: project.identity, session: session.id, revision: current.revision, text });
+      const controller = visible();
+      if (!controller || !result.session || next.target.scope !== links.scope() || turns.waiting(session.id))
+        return false;
+      answer(controller, project, result.session, {}, next);
+      return true;
+    },
+    permitted: project => work.permitted(project),
+    agents, briefs, choice, composer, scope: links.scope, refresh: renderAll, working: intelligence.working,
     async guide({ index, project, session }, earlier) {
+      // A transient index failure between investigation and dispatch gets one local readiness check.
+      if (!index)
+        index = await service.index(project).catch(() => undefined);
       const changes = service.changesFor(project) ?? [];
-      const history = index && await historyOf(project, index);
+      const question = session.investigations.at(-1)!.question;
+      const history = index && !versionRequest(question) ? await historyOf(project, index) : undefined;
       return index && workGuide(index, {
         pairs: history?.pairs,
-        changes, earlier: session.investigations.filter(item => !item.renewed).slice(0, -1).map(item => item.question), question: session.investigations.at(-1)!.question, turns: earlier,
+        changes, earlier: session.investigations.filter(item => !item.renewed).slice(0, -1).map(item => item.question), question, turns: earlier,
         recorded: [...session.evidence].reverse().flatMap(({ check, durationMs }) => durationMs === undefined ? [] : [{ display: check.display, ms: durationMs }])
       });
     },
@@ -506,7 +566,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     },
     handoff: async (project, session) => links.handoffs()?.text(project, session),
     receipts: () => new AnswerReceiptStore(service.homes().alphanso.path),
-    report: ({ checks, project, session }, turn) => intelligence.report(project, session, turn, JSON.stringify([session.criteria, checks.map(check => check.state)])),
+    report: ({ checks, project, session, index }, turn) => intelligence.report(project, session, turn, JSON.stringify([index?.identity, session.criteria, checks.map(check => check.state)])),
     stream(project, session) {
       for (const panel of panels)
         panel.stream(project, session);
@@ -532,6 +592,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
    * composers use it. Without an agent Alphanso is the only reader, so only then it asks for words it can search.
    */
   async function investigate(request: Omit<Submission, 'requestId' | 'type'>, profileId?: string): Promise<SubmissionResult & {
+    /** What the developer added, checked and addressed to who answers now. */
+    reviewed?: ReviewedBatch;
     session?: ProjectSession
   }> {
     const refused = (message: string): SubmissionResult => ({ accepted: false, message });
@@ -547,7 +609,22 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       if (request.session && continuing?.revision !== request.revision)
         return refused('This objective changed meanwhile. Look at it, then send again.');
       const owner = { profileId, session: continuing };
-      if ((await composer.selection(chosen.identity, owner)).profileId === localOnly) {
+      const selection = await composer.selection(chosen.identity, owner);
+      // Added files are checked before the message is saved, so a refusal leaves the text and the files in the box.
+      const reviewed = request.reviewed === undefined ? undefined : decodeReviewed(request.reviewed);
+      if (request.reviewed !== undefined) {
+        if (!reviewed)
+          return refused('The added files could not be checked, so nothing was sent. Remove them and add them again.');
+        if (/(?:^|\s)@(?:alphanso|moesis)\b/i.test(request.text))
+          return refused('A message for Alphanso stays on this computer and takes no files. Remove the files, or the @alphanso.');
+        if (selection.profileId === localOnly)
+          return refused('Local only is chosen, so nobody would receive the files. Choose who answers, or remove the files.');
+        if (!reviewedFor(reviewed, chosen.identity, continuing?.id, selection, localOnly))
+          return refused('Who answers changed just now, so nothing was sent. Look at who answers, then send again.');
+        if (reviewed.parts.some(part => part.pdf !== undefined) && selection.agentId?.startsWith(ownProfileId('')))
+          return refused('A PDF goes to a coding agent as a copy saved in the project. A provider profile cannot open that copy. Remove the PDF, or choose a coding agent.');
+      }
+      if (selection.profileId === localOnly) {
         const reply = request.attachment ? undefined : smallTalk(request.text);
         if (reply)
           return { accepted: true, message: reply };
@@ -559,7 +636,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       const session = await service.investigate(chosen, request.session, request.text, await composer.strategy(chosen.identity, owner), { attachment: request.attachment });
       const latest = session.investigations.at(-1);
       composer.log('investigation.completed', { milliseconds: Date.now() - began, findings: latest?.report.findings.length, checks: latest?.checks.recipes.length });
-      return { accepted: true, session };
+      return { accepted: true, reviewed, session };
     } catch (error) {
       const known = error instanceof WorkRefusal ? refusalText(error) : error instanceof AttachmentChanged ? error.message : undefined;
       const message = known ?? 'The message could not be saved, so it was not sent. Look at the saved objectives before you send it again.';
@@ -569,15 +646,63 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
   }
 
   /** Hands a submitted message to the chosen agent and shows how it goes on the page of its objective. */
-  function answer(controller: PanelController, project: WorkspaceProject, session: ProjectSession, { attachment, handoff = false }: Pick<Submission, 'attachment' | 'handoff'> = {}): void {
+  function answer(controller: PanelController, project: WorkspaceProject, session: ProjectSession, { attachment, handoff = false, reviewed }: Pick<Submission, 'attachment' | 'handoff'> & {
+    reviewed?: ReviewedBatch
+  } = {}, followUp?: TurnExtras['followUp']): void {
+    const sharing = briefs();
     const here = () => panels.has(controller) && controller.panel.visible && controller.state.projectIdentity === project.identity && controller.state.sessionId === session.id;
     void (async () => {
       const subject = await subjectOf(project, session, await service.index(project).catch(() => undefined));
-      await turns.submit(subject, { brief: briefs(), files: attachment ? [attachment.path] : [], handoff }, here);
+      await turns.submit(subject, { followUp, brief: sharing, files: attachment ? [attachment.path] : [], handoff, reviewed }, here, () => controller.present());
     })().catch(error => {
       if (here())
         controller.fail(error);
     }).finally(renderAll);
+  }
+
+  // A single fresh read serves the entire queue. Both composers use the same turn-scoped choice.
+  async function checkDrafts(chosen: WorkspaceProject, request: DeckRequest, target: Destination | undefined, here: () => boolean) {
+    const automatic = request.action !== 'local';
+    const scope = { project: chosen.identity, session: request.session, scope: links.scope() };
+    const valid = () => here() && vscode.workspace.isTrusted && work.permitted(chosen) && scope.scope === links.scope() &&
+      target === turns.destination(scope.project, scope.session) && (target?.turn ?? '') === request.turn &&
+      (!automatic || deck.assisting(target));
+    if (!valid())
+      return false;
+    const items = deck.view(scope, target).filter(item =>
+      (item.state === 'held' || item.state === 'waiting') && (target ? item.active : !automatic) &&
+      (request.action === 'assist' || (item.id === request.id && item.revision === (automatic ? 1 : request.revision))));
+    if (!items.length)
+      return false;
+    // Withdraw a manual injection before the first read. A simultaneous pickup may already own it.
+    if (!automatic && items[0].state === 'waiting') {
+      if (!await deck.change(scope, request, target) || !valid())
+        return false;
+      items[0].revision++;
+      renderAll();
+    }
+    const index = !unsaved(chosen) && service.indexView(chosen).state !== 'withheld'
+      ? await service.index(chosen, true).catch(() => undefined) : undefined;
+    if (!valid())
+      return false;
+    const results = items.map(({ id, revision, text }) => {
+      const item = { id, revision, text };
+      if (unsaved(chosen))
+        return { ...item, advice: 'Save your edits before asking Alphanso to check the project again.' };
+      if (!index || service.indexView(chosen).state === 'withheld')
+        return { ...item, advice: 'Alphanso could not read the saved project. Try again when the index is available.' };
+      const insight = projectInsight(index, text);
+      const citation = '\n' + insight.scope + ' · ' + index.identity.slice(0, 10);
+      if (insight.local)
+        return { ...item, answer: insight.local + citation };
+      if (insight.hint)
+        return { ...item, advice: insight.hint + citation };
+      const explanation = index.partial ? 'The saved index is incomplete.' : 'The saved files do not establish an answer.';
+      const leads = insight.sources.slice(0, 2).map(source => source.path + ':' + source.line);
+      return { ...item, advice: explanation + (leads.length ? ' Possible matches include ' + leads.join(' and ') + '.' + citation : '') };
+    });
+    return deck.review(scope, target, results, automatic, () => valid() &&
+      (!index || !unsaved(chosen) && service.indexView(chosen).facts?.identity === index.identity));
   }
 
   class PanelController {
@@ -612,6 +737,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       panel.onDidChangeViewState(() => {
         if (panel.active)
           this.activated();
+        else if (!panel.visible && this.state.projectIdentity && this.state.sessionId)
+          turns.revoke(this.state.projectIdentity, this.state.sessionId);
       }, undefined, context.subscriptions);
       panel.onDidDispose(() => {
         panels.delete(this);
@@ -655,9 +782,12 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
 
     /** The agent this page works with: that of its objective, or the one chosen before the first message. */
     private async choose(profileId: string): Promise<void> {
-      if (this.state.sessionId)
-        return composer.assign(this.state.sessionId, profileId);
-      await composer.requireChoice(profileId);
+      const { projectIdentity, sessionId } = this.state;
+      if (!projectIdentity)
+        throw new Error('Open a project before choosing an agent.');
+      await composer.select(projectIdentity, { profileId });
+      if (sessionId)
+        return composer.assign(sessionId, profileId);
       this.state = { ...this.state, profileId };
       renderAll();
     }
@@ -683,10 +813,17 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       return front !== undefined;
     }
 
-    /** Sends only the conversation that is under way. It changes many times a second, and the rest of the page does not. */
+    /** Send the conversation and its Live counters in the same frame. A detached map never receives conversation text. */
     public stream(project: string, session: string): void {
-      if (this.panel.visible && this.state.projectIdentity === project && this.state.sessionId === session)
-        void this.panel.webview.postMessage({ type: 'turn', project, session, live: turns.live(project, session) });
+      if (this.state.projectIdentity !== project)
+        return;
+      const runs = links.pictures().live === 'off' ? undefined : turns.runs(project);
+      if (this.panel.visible && this.state.sessionId === session)
+        void this.panel.webview.postMessage({ type: 'turn', project, session, live: turns.live(project, session), runs });
+      else if (runs && this.panel.visible)
+        void this.panel.webview.postMessage({ type: 'agents', project, runs });
+      if (runs && this.map?.visible)
+        void this.map.webview.postMessage({ type: 'agents', project, runs });
     }
 
     /** Sends where the agents of a project are now, to the map beside the conversation and to the one in its own tab. */
@@ -727,7 +864,9 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       const chosen = await this.project();
       if (!vscode.workspace.isTrusted)
         this.assessments.clear();
+      const access = editorAccess(links.plan());
       const base = {
+        costs: access.costs,
         projects: projects.map(item => ({ identity: item.identity, name: item.name })), trusted: vscode.workspace.isTrusted,
         busy: this.busy, error: this.error, notice: this.notice, storageOpen: Boolean(this.state.storage),
         plan: planOf(links.plan()), mapWidth: context.globalState.get<number>(mapWidthKey), sash: sashSettings()
@@ -757,7 +896,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       const dirty = unsaved(chosen);
       const evidence = session ? await service.evidenceViews(session, dirty ? undefined : current) : [];
       const review = session && vscode.workspace.isTrusted
-        ? projectReview(session, listed.sessions, current, evidence, dirty, listed.unreadable.length, shared.guidance(chosen).notes) : undefined;
+        ? projectReview(session, listed.sessions, current, evidence, dirty, listed.unreadable.length, access.shared ? shared.guidance(chosen).notes : []) : undefined;
       const checks = latest ? checkViews(latest.checks.recipes, evidence) : [];
       const view = current ? projectMapView(current, this.state.scope ?? '') : undefined;
       const changes = service.changesFor(chosen);
@@ -785,7 +924,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
         tabMovesFocus: vscode.workspace.getConfiguration('editor').get('tabFocusMode', false) ||
           vscode.workspace.getConfiguration('editor').get<string>('accessibilitySupport') === 'on',
         runsAvailable: canSeeActivity, workflow,
-        activity: { edits: live ? activity.edits : [], overlaps: activity.overlaps, runs: live ? turns.runs(chosen.identity) : [] }, pictures, brief: briefs(),
+        activity: { edits: live ? activity.edits : [], overlaps: live || pictures.team !== 'off' ? activity.overlaps : [], runs: live ? turns.runs(chosen.identity) : [] }, pictures, brief: briefs(),
         skills: await skills.offers(chosen, listed.sessions, await turns.stored(chosen.identity)).catch(() => []),
         index: current && {
           identity: current.identity, files: current.paths.size, sources: current.sources.size, relationships: current.relationships, partial: current.partial,
@@ -802,7 +941,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
           investigations: session.investigations.map((item, position, all) => position === all.length - 1 ? item
             : { id: item.id, question: item.question, observedUtc: item.observedUtc, indexIdentity: item.indexIdentity }),
           checks: checks.map(check => ({ ...check, key: checkKey(check) })), unsupported: latest?.checks.unsupported ?? [], rules: latest?.checks.rules ?? [], evidence,
-          revision: session.revision, review, answer: review ? projectAnswer(session, current, review, dirty) : undefined, assessment: review ? this.assessments.view(session, review) : undefined,
+          revision: session.revision, review, answer: review ? projectAnswer(session, current, review, dirty) : undefined, assessment: review && access.managed ? this.assessments.view(session, review) : undefined,
           indexChanged: Boolean(current && latest && current.identity !== latest.indexIdentity)
         },
         storage
@@ -853,11 +992,44 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
         }));
         return;
       }
+      if (request.type === 'deck') {
+        let accepted = false;
+        try {
+          if (origin !== this.panel)
+            return;
+          const chosen = await this.project();
+          const session = await this.shown(chosen, request);
+          if (!chosen || !work.permitted(chosen))
+            return;
+          const scope = { scope: links.scope(), project: chosen.identity, session: session.id };
+          const target = turns.destination(scope.project, scope.session);
+          const here = () => origin === this.panel && links.scope() === scope.scope && this.state.sessionId === scope.session &&
+            this.state.projectIdentity === scope.project;
+          if (!here() || !vscode.workspace.isTrusted)
+            return;
+          accepted = request.action === 'local' ? await checkDrafts(chosen, request, target, here)
+            : await deck.change(scope, request, target);
+          renderAll();
+          if (accepted && (request.action === 'assist' || request.action === 'stage') && deck.assisting(target))
+            void checkDrafts(chosen, request, target, here).then(renderAll, renderAll);
+        } catch {
+          accepted = false;
+        } finally {
+          void origin.webview.postMessage({ type: 'deck', id: request.id, accepted });
+        }
+        return;
+      }
+      if (request.type === 'contextPreview') {
+        const preview = await contextPreview(service, await this.project(), request);
+        if ((await this.project())?.identity === request.project)
+          void origin.webview.postMessage(preview);
+        return;
+      }
       if (request.type === 'atlas') {
         const chosen = await this.project();
         const pictures = links.pictures(), open = Object.keys(pictures).some(name => !['list', 'live', 'map', 'team'].includes(name) && pictures[name] !== 'off');
         const atlas = open && chosen && chosen.identity === request.project && vscode.workspace.isTrusted
-          ? await service.index(chosen).then(index => projectAtlas(chosen, index)).catch(() => undefined) : undefined;
+          ? await service.index(chosen).then(index => projectAtlas(chosen, index, pictures)).catch(() => undefined) : undefined;
         void origin.webview.postMessage({ type: 'atlas', project: request.project, atlas });
         return;
       }
@@ -875,6 +1047,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
         await this.handle(request);
       } catch (error) {
         this.error = failureText(error, 'The action could not finish.');
+        if (request.type === 'submit')
+          void origin.webview.postMessage({ type: 'submitted', requestId: request.requestId, accepted: false, message: 'Delivery is uncertain. Check saved objectives before sending again.' });
         composer.log('action.failed', { action: request.type, message: this.error });
       }
       this.render();
@@ -886,8 +1060,11 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
 
     /** Takes a message typed here and tells the page how it went. The objective shown changes only on success. */
     private async submit(request: Submission): Promise<void> {
+      if (!firstDelivery(request.requestId))
+        return;
       const { projectIdentity, sessionId } = this.state;
       let result: SubmissionResult & {
+        reviewed?: ReviewedBatch;
         session?: ProjectSession
       };
       if (this.busy)
@@ -912,7 +1089,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
               await composer.assign(result.session.id, this.state.profileId);
           }
           this.state = { ...this.state, sessionId: result.session.id, profileId: undefined, storage: false };
-          answer(this, asked, result.session, request);
+          answer(this, asked, result.session, { attachment: request.attachment, handoff: request.handoff, reviewed: result.reviewed });
         } else if (asked && result.session)
           result.message = 'The message is saved with its own objective and was not sent. Open it there to send it.';
       }
@@ -977,6 +1154,9 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
           renderAll();
           return;
         }
+        case 'addWebsite':
+          await vscode.commands.executeCommand('workbench.action.addRootFolder');
+          return;
         case 'brief':
           await shareBrief(request.on);
           return renderAll();
@@ -1019,7 +1199,14 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
           return;
         }
         case 'question': {
+          if (request.action === 'stop') {
+            if (chosen?.identity === request.project && this.state.projectIdentity === request.project)
+              await turns.stop(request.project, request.session, request.ticket);
+            return;
+          }
           const session = await this.shown(chosen, request);
+          if (request.action === 'again')
+            await work.confirm(chosen!);
           const here = () => panels.has(this) && this.panel.visible && this.state.projectIdentity === request.project && this.state.sessionId === request.session;
           // An answer can take a minute. The page stays usable meanwhile, and Stop has to reach the same question.
           void turns.act(await subjectOf(chosen!, session, await service.index(chosen!).catch(() => undefined)), request, here).catch(error => {
@@ -1045,6 +1232,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
         case 'closeReview': {
           if (request.type === 'closeReview')
             return this.assessments.clear();
+          if (!editorAccess(links.plan()).managed)
+            throw new Error('Managed reviews require a confirmed plan. Your local review remains available.');
           if (!chosen || !vscode.workspace.isTrusted || chosen.identity !== request.project || request.session !== this.state.sessionId)
             throw new Error('Reopen the trusted objective before requesting a review.');
           // Asking again for the answer to a request that was sent only settles it, so it stays possible after a move.
@@ -1059,7 +1248,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
             vscode.workspace.textDocuments.some(doc => doc.isDirty && vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.toString() === chosen.folder.toString()))
             throw new Error('Save the project and reopen this objective before continuing.');
           // Context that is about to be used takes shared decisions as they are now, so a replaced one never travels.
-          const { notes } = await shared.confirmedGuidance(chosen);
+          const { notes } = editorAccess(links.plan()).shared ? await shared.confirmedGuidance(chosen) : { notes: [] };
           if (admission)
             await work.still(admission);
           const review = projectReview(session, listed.sessions, current, evidence, false, listed.unreadable.length, notes);
@@ -1151,6 +1340,12 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
           return;
         }
       }
+    }
+
+    /** Queue the saved message and its local findings before starting a provider exchange. */
+    public present(): Promise<void> {
+      this.render();
+      return this.rendering;
     }
 
     public render(): void {
@@ -1266,24 +1461,18 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     return controller;
   }
 
-  /** The last objective, when a question typed in the sidebar only points at it, such as "what remains?". */
-  async function continued({ project, text: asked }: {
-    project: string;
-    text: string
-  }): Promise<{
-    revision?: number;
-    session?: string
-  }> {
-    const chosen = await service.project(project);
+  /** Continue the active objective until the developer explicitly opens a new one. */
+  async function ask(request: Omit<Submission, 'revision' | 'session' | 'type'>): Promise<SubmissionResult> {
+    if (!firstDelivery(request.requestId))
+      return { accepted: false, message: 'This message was already submitted. Check its objective.' };
+    const chosen = await service.project(request.project);
     const last = chosen && service.lastSession(chosen.identity);
-    const session = last ? await service.read(chosen, last) : undefined;
-    const index = session && vscode.workspace.isTrusted ? await service.index(chosen!).catch(() => undefined) : undefined;
-    return session && index && continuesQuestion(index, asked, chosen!.name) ? { revision: session.revision, session: session.id } : {};
-  }
-
-  /** Takes a message typed in the sidebar into a new objective and opens it there. */
-  async function ask(request: Omit<Submission, 'requestId' | 'revision' | 'session' | 'type'>): Promise<SubmissionResult> {
-    const { session, ...result } = await investigate({ ...request, ...await continued(request) });
+    if (last && turns.waiting(last))
+      return { accepted: false, message: 'Your agent is still working. Wait for the answer or stop it first.' };
+    const prior = last && await service.read(chosen!, last);
+    if (last && !prior)
+      return { accepted: false, message: 'This objective could not be opened. Reopen it or choose New objective.' };
+    const { reviewed, session, ...result } = await investigate({ ...request, ...prior && { session: prior.id, revision: prior.revision } });
     const asked = session && await service.project(request.project);
     if (!session || !asked)
       return result;
@@ -1291,7 +1480,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     if ((await service.project())?.identity !== request.project)
       return { ...result, message: 'The message is saved with the project in which you wrote it and was not sent. Open it there to send it.' };
     agents.adopt(`${asked.identity}/sidebar`, `${asked.identity}/${session.id}`);
-    answer(await open({ identity: request.project, sessionId: session.id, own: true }), asked, session, request);
+    answer(await open({ identity: request.project, sessionId: session.id, own: true }), asked, session, { attachment: request.attachment, handoff: request.handoff, reviewed });
     return result;
   }
 
@@ -1311,7 +1500,11 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       return { outcome: 'ended', reason: 'Stopped before the message was sent.' };
     const here = () => [...panels].some(({ panel, state }) => panel.visible && state.sessionId === session.id);
     const subject = await subjectOf(chosen, session, await service.index(chosen).catch(() => undefined));
-    const stop = () => void turns.act(subject, { action: 'stop', ticket: '' }, here).catch(error => console.error('Moesis agent plan:', String(error)));
+    const stop = () => {
+      const ticket = turns.live(chosen.identity, session.id)?.stopTicket;
+      if (ticket)
+        void turns.act(subject, { action: 'stop', ticket }, here).catch(error => console.error('Moesis agent plan:', String(error)));
+    };
     signal.addEventListener('abort', stop, { once: true });
     try {
       await turns.submit(subject, { brief: false, delegated: true, files: [], handoff: false }, here);
@@ -1332,7 +1525,10 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
 
   context.subscriptions.push(
     changed,
-    composer.selectionChanged(renderAll),
+    composer.selectionChanged(session => {
+      turns.revoke(undefined, session);
+      renderAll();
+    }),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (['moesis.composer.suggestions', 'editor.tabFocusMode', 'editor.accessibilitySupport'].some(key => event.affectsConfiguration(key)))
         renderAll();
@@ -1400,10 +1596,43 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
   };
   return {
     ask,
+    /** Use the same check and criterion standings for the active sidebar objective as for its editor. */
+    async followUp(project: WorkspaceProject, session: ProjectSession) {
+      const latest = session.investigations.at(-1);
+      if (!latest || unsaved(project) || !vscode.workspace.getConfiguration('moesis').get('composer.suggestions', true))
+        return;
+      const index = service.currentIndex(project);
+      if (!index)
+        return;
+      const evidence = await service.evidenceViews(session, index);
+      const checks = checkViews(latest.checks.recipes, evidence);
+      const runs = session.evidence.map((item, position) => ({ ...item, applicability: evidence[position].applicability, objective: session.objective, sessionId: session.id }));
+      const criteria = criterionStandings(session.criteria ?? [], checkStandings(runs), index);
+      const item = await turns.followUp(project.identity, session, index.identity, { checks, criteria });
+      if (item && service.currentIndex(project)?.identity === index.identity && !unsaved(project) && service.lastSession(project.identity) === session.id)
+        return item;
+    },
+    staging: (project: string, session: string) => turns.destination(project, session)?.turn,
+    async stage(project: string, session: string, turn: string, text: string, id: string): Promise<boolean> {
+      const chosen = await service.project(project);
+      const target = turns.destination(project, session);
+      if (!chosen || chosen.identity !== project || !work.permitted(chosen) || !target || target.turn !== turn ||
+        service.lastSession(project) !== session || !text.trim() || !/^[\w-]{1,64}$/.test(id))
+        return false;
+      const request: DeckRequest = { type: 'deck', action: 'stage', id, revision: 0, project, session, turn, text };
+      const result = await deck.change(target, request, target);
+      renderAll();
+      if (result && deck.assisting(target))
+        void checkDrafts(chosen, request, target, () => service.lastSession(project) === session).then(renderAll, renderAll);
+      return result;
+    },
     delegate,
     /** An agent is working on a message in this window. */
     questionBusy: turns.busy,
-    refresh: renderAll,
+    refresh: () => {
+      turns.revoke();
+      renderAll();
+    },
     workflowChanged: () => {
       for (const panel of panels)
         panel.workflowChanged();

@@ -2,6 +2,9 @@ import * as vscode from 'vscode';
 
 /** The commands a composer can open. A page names an entry; it can never name another command or pass an argument. */
 const commands = {
+  referenceGuide: 'moesis.guide.open',
+  visualGuide: 'moesis.guide.open',
+  contextGuide: 'moesis.guide.open',
   agents: 'moesis.agents.open',
   builder: 'moesis.builder.open',
   providers: 'moesis.providers.open',
@@ -38,5 +41,12 @@ export async function openPalette(request: PaletteRequest, project: string | und
     throw new Error('Trust this workspace first.');
   if (request.project !== project)
     throw new Error('Another project is open now. Choose the command again.');
-  await vscode.commands.executeCommand(commands[request.id]);
+  const guides: Partial<Record<ProjectCommand, string>> = {
+    referenceGuide: 'import-references', visualGuide: 'visual-inspiration', contextGuide: 'request-context'
+  };
+  const guide = guides[request.id];
+  if (guide)
+    await vscode.commands.executeCommand('moesis.guide.open', guide);
+  else
+    await vscode.commands.executeCommand(commands[request.id]);
 }

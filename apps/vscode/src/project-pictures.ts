@@ -4,21 +4,23 @@ export type Pictures = Readonly<Record<string, PictureDepth>>;
 
 /** The views of a project, in the order of their tabs. */
 const names = ['live', 'team', 'map', 'list', 'bubbles', 'heatmap', 'city', 'network', 'impact', 'wheel', 'matrix', 'pairs', 'history', 'files'] as const;
-const first: ReadonlySet<string> = new Set(['map', 'bubbles', 'city', 'files']);
+/** Versioned editor fallback from the account service's published plan defaults (pictures.ts, e4842ca). */
+export const localFree = {
+  version: 1,
+  plan: 'Free',
+  features: [] as readonly string[],
+  pictures: {
+    live: 'off', team: 'off', map: 'space', list: 'flat', bubbles: 'space', heatmap: 'off', city: 'space',
+    network: 'off', impact: 'off', wheel: 'off', matrix: 'off', pairs: 'off', history: 'off', files: 'space'
+  } satisfies Pictures
+} as const;
 const depths: ReadonlySet<unknown> = new Set(['flat', 'off', 'space']);
 
-/** No view at all, for the time in which nothing is known about what may be shown. */
-export const noPictures: Pictures = Object.fromEntries(names.map(name => [name, 'off']));
-
-/** Whether the account service says which views a plan has. Without it every view stays, because an editor never guesses that. */
+/** Whether a response includes a view assignment. */
 export const picturesSent = (sent: unknown): boolean => Boolean(sent && typeof sent === 'object' && depths.has((sent as Record<string, unknown>).live));
 
-/**
- * The views of a project for the account in use. An administrator assigns them to plans, and the account service sends
- * what applies. A service that does not send a view yet, and an editor without an account, keep it: in 3D for an account
- * with published features, and otherwise in 3D for the first four.
- */
-export function pictureDepths(sent: unknown, features: readonly string[]): Pictures {
+/** Missing or malformed fields never unlock an additional representation. */
+export function pictureDepths(sent: unknown): Pictures {
   const answer = sent && typeof sent === 'object' ? sent as Record<string, unknown> : {};
-  return Object.fromEntries(names.map(name => [name, depths.has(answer[name]) ? answer[name] as PictureDepth : features.length || first.has(name) ? 'space' : 'flat']));
+  return Object.fromEntries(names.map(name => [name, depths.has(answer[name]) ? answer[name] as PictureDepth : localFree.pictures[name]]));
 }

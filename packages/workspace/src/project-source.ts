@@ -5,7 +5,8 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { indexProject } from '@moesis/alphanso/project-intelligence';
 import type { ProjectIndex, ProjectSource } from '@moesis/alphanso/project-intelligence';
 
-const generatedDirectories = new Set(['.cache', '.next', '.svelte-kit', '.turbo', '.venv', '__pycache__', 'coverage', 'dist', 'node_modules', 'out', 'target', 'venv']);
+// `.moesis` holds what Moesis itself keeps in a project, such as copies of files added to a message. It is no source.
+const generatedDirectories = new Set(['.cache', '.moesis', '.next', '.svelte-kit', '.turbo', '.venv', '__pycache__', 'coverage', 'dist', 'node_modules', 'out', 'target', 'venv']);
 /** Files that usually hold keys. Source code with such a name, such as `credentials.ts`, is read like any other. */
 const privateData = /^(?:(?:api|access)[-_]?(?:keys?|tokens?)|credentials?|passwords?|secrets?)(?:\.(?:cfg|conf|csv|env|ini|json|properties|toml|tsv|txt|ya?ml))?$/;
 const privateNames = new Set(['.git', '.local', '.npmrc', '.secrets', '.ssh', 'credentials', 'credentials.json', 'secrets', 'id_rsa', 'id_ed25519']);

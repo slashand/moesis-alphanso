@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md) · [Documentation map](README.md)
 
-Check the version in **Extensions → Moesis**. The [source edition guide](../apps/vscode/README.md#troubleshooting) describes 26.1219.3. Marketplace version 26.1222.2 no longer requires Moesis sign-in for Free local work.
+Check the version in **Extensions → Moesis**. Both the [source edition](../apps/vscode/README.md#troubleshooting) and Marketplace version 26.1222.2 support Free local work without Moesis sign-in.
 
 ## Installing
 

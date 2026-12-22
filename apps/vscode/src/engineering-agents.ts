@@ -27,10 +27,11 @@ export type EngineeringAgentsAdapter = {
 export function engineeringAgents({ composer, intelligence, models, own: providers, plans, team, tools }: EngineeringAgentsAdapter) {
   const { agents } = composer;
   return {
-    async view(chosen: WorkspaceProject) {
-      void team.refresh().catch(() => undefined);
+    async view(chosen: WorkspaceProject, teams: boolean, orchestration: boolean) {
+      if (teams)
+        void team.refresh().catch(() => undefined);
       const [here, own, toolsOffered, planned, profiles, { edits, overlaps }] = await Promise.all([
-        agents.list(), agents.details(), agents.toolsOffered(), plans()?.view(chosen.identity), providers.profiles().catch(() => []), intelligence.activity(chosen)
+        agents.list(), agents.details(), agents.toolsOffered(), orchestration || plans()?.busy(chosen.identity) ? plans()?.view(chosen.identity) : undefined, providers.profiles().catch(() => []), intelligence.activity(chosen)
       ]);
       return {
         here: here.map(item => {
@@ -38,7 +39,7 @@ export function engineeringAgents({ composer, intelligence, models, own: provide
           return { ...item, ...(definition ? { protocol: definition.protocol, args: definition.args } : {}) };
         }),
         missing: knownAgents.filter(item => !here.some(known => known.id === item.id)).map(({ command, id, label }) => ({ command, id, label })),
-        toolsOffered, allowed: models.allowed(chosen.root), team: team.view(), plan: planned?.plan, planAgents: planned?.agents ?? [], profiles: profiles.map(({ available, detail, id, label }) => ({ available, detail, id, label })), edits, overlaps
+        toolsOffered, allowed: models.allowed(chosen.root), team: teams ? team.view() : undefined, plan: planned?.plan, planAgents: planned?.agents ?? [], profiles: profiles.map(({ available, detail, id, label }) => ({ available, detail, id, label })), edits, overlaps
       };
     },
     /** Carries out a request and says how it ended, when that is not plain from the page. */

@@ -51,7 +51,20 @@
   /** Sections the developer opened or closed, by objective. Others follow what the page suggests. */
   const toggled = new Map();
 
-  const post = message => vscode.postMessage(message);
+  let optimistic;
+  const post = message => {
+    if (message.type === 'submit') {
+      const panel = document.getElementById('messages');
+      const item = document.createElement('section');
+      item.className = 'message';
+      item.dataset.k = 'pending-' + message.requestId;
+      item.innerHTML = '<div class="asked"><div class="run-head"><strong>You</strong></div><p></p></div>';
+      item.querySelector('p').textContent = message.text;
+      optimistic = { item, request: message, before: model.session?.investigations.at(-1)?.id };
+      following(() => panel.append(item));
+    }
+    vscode.postMessage(message);
+  };
   const persist = () => vscode.setState(saved);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   const plural = (value, word) => `${Number(value).toLocaleString('en-US')} ${word}${value === 1 ? '' : 's'}`;
@@ -170,7 +183,18 @@
     attached: () => document.getElementById('attached-file'),
     changed: saveDraft,
     control: kind => ask.open(document.getElementById(`${kind}-chip`), kind),
+    costs: () => model?.costs,
+    // Who gets what is sent now. The host compares it with its own choice before anything leaves.
+    destination: () => model?.project && {
+      project: model.project.identity, session: model.session?.id ?? '', profile: model.composer?.profileId, agent: model.composer?.agentId,
+      label: model.composer?.profileLabel, local: Boolean(model.composer?.local)
+    },
+    extras: () => [['brief-chip', 'Automatic context and project tools'], ['agents-chip', 'Active agents']].flatMap(([id, label]) => {
+      const button = document.getElementById(id);
+      return button && !button.hidden ? [{ group: 'Agent', label, run: () => button.click() }] : [];
+    }),
     field: () => document.getElementById('objective'),
+    places: () => ({ chips: document.getElementById('composer-files'), issues: document.getElementById('composer-issues') }),
     post,
     project: () => model?.project?.identity,
     terminal: () => post({ type: 'agentTerminal' }),
@@ -186,16 +210,17 @@
       <div class="work-place" id="work-place"></div>
       <div class="stage" id="stage">
         <section class="talk" id="talk" aria-label="Conversation">
-          <div class="talk-head"><h2 id="objective-title"></h2><div id="handoff"></div>
+          <div class="talk-head"><h2 id="objective-title"><button type="button" class="rung" data-action="banner-top"></button><span class="rung-count muted" aria-hidden="true"></span></h2><div id="handoff"></div>
             <div class="tabs" id="tabs" role="tablist" aria-label="Objective">
               <button type="button" role="tab" id="tab-conversation" data-action="tab" data-tab="conversation" aria-controls="conversation">Conversation</button>
               <button type="button" role="tab" id="tab-evidence" data-action="tab" data-tab="evidence" aria-controls="evidence">Evidence<span class="count" id="open-points" hidden></span></button></div></div>
           <div class="notices" id="notices"></div>
-          <div class="scroller" id="conversation" role="tabpanel" aria-labelledby="tab-conversation" tabindex="0"><div id="messages"></div><div id="live"></div></div>
+          <div class="scroller" id="conversation" role="tabpanel" aria-labelledby="tab-conversation" tabindex="0"><div class="latest-anchor"><button id="jump-latest" class="secondary" type="button" data-action="jump-latest" hidden>Latest ↓</button></div><div id="messages"></div><div id="live"></div></div>
           <div class="scroller" id="evidence" role="tabpanel" aria-labelledby="tab-evidence" tabindex="0" hidden></div>
           <p class="hidden-status" id="announce" role="status"></p>
-          <footer class="composer"><div id="request"></div><form id="composer" aria-label="Message to your agent">
-            <div class="composer-extras"><div class="composer-attached" id="handoff-chip" hidden></div><div class="composer-attached" id="attached-file" hidden></div></div>
+          <footer class="composer"><div id="request"></div><details id="on-deck" hidden><summary>On deck</summary><div id="deck-list"></div></details><p id="deck-notice" role="status" hidden></p><form id="composer" aria-label="Message to your agent">
+            <div class="composer-issues" id="composer-issues" hidden></div>
+            <div class="composer-extras"><div class="composer-attached" id="handoff-chip" hidden></div><div class="composer-attached" id="attached-file" hidden></div><div class="composer-files" id="composer-files" hidden></div></div>
             <div class="composer-input"><textarea id="objective" rows="1" maxlength="20000" aria-label="Message" aria-describedby="feedback"></textarea>
               <button id="follow-up" type="button" hidden></button>
               <div class="voice"><span class="meter" id="meter" aria-hidden="true" hidden><i></i><i></i><i></i></span>
@@ -214,11 +239,13 @@
               </button>
               <section class="context-info" id="context-info" role="dialog" aria-labelledby="context-title" hidden>
                 <div class="head"><strong id="context-title"></strong><button type="button" class="glyph" data-action="context" aria-label="Close project context" title="Close">${icons.svg('close', 14)}</button></div>
+                <p id="context-preview" hidden></p>
                 <p>When you send a message, Alphanso can include relevant files and line numbers, recent changes and suggested checks for your agent. It prepares the summary locally. This setting applies across projects.</p>
-                <p>It can also list dependencies, related tests, files that change together and past check times. The limit is 5,000 characters (roughly 1,300 tokens, depending on the model). You can see the summary in the conversation.</p>
-                <p>Manual attachments, tool permissions and handoffs are separate.</p>
+                <p>It can also list dependencies, related tests, files that change together and past check times. The limit is 5,000 bytes. You can see the summary in the conversation.</p>
+                <p>Off omits the automatic brief. Your agent can still request project tools such as project_brief when its permissions allow them. Manual attachments and handoffs are separate.</p>
                 <button type="button" class="primary" data-action="brief" aria-describedby="context-help"></button>
                 <p class="muted" id="context-help">Changing this setting won’t send your message.</p>
+                <button type="button" class="secondary" data-action="palette" data-id="contextGuide">Context in requests</button>
               </section>
               <button type="button" class="icon agents-chip" id="agents-chip" data-action="agents" aria-label="Agents" title="Agents" aria-haspopup="dialog" aria-expanded="false" aria-controls="agent-info" hidden>
                 <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="6" cy="6" r="3"/><path d="M1 16a5 5 0 0 1 10 0M12 3a3 3 0 0 1 0 6m1 2a5 5 0 0 1 5 5"/></svg><span>Agents</span>
@@ -228,7 +255,7 @@
                 <div id="run-list"></div>
               </section>
               <span class="spacer"></span>
-              <button class="primary" type="submit" id="send">Send</button>
+              <button class="primary" type="submit" id="send" aria-label="Send message" title="Send message (Enter)" aria-busy="false"><svg class="up" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5"/></svg><svg class="wheel" viewBox="0 0 20 20" aria-hidden="true"><path d="M17 10a7 7 0 1 1-7-7"/></svg></button>
             </div>
             <div class="feedback" id="feedback" role="status" hidden></div>
           </form></footer>
@@ -255,6 +282,8 @@
       ask.typed();
     });
     field.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && event.repeat)
+        return event.preventDefault();
       if (event.isComposing || composing || event.keyCode === 229 || ask.key(event))
         return;
       if (!event.defaultPrevented && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey &&
@@ -277,11 +306,41 @@
       event.preventDefault();
       if (event.target.dataset.form === 'criterion')
         return addCriterion();
-      if (!model?.project || !model.trusted || model.busy || working() || elsewhere())
+      if (ask.busy || composing || staging)
+        return;
+      if (working()) {
+        // What waits on deck is kept on this computer. Files go along only with a message that is sent now.
+        if (ask.files)
+          return ask.error('Files cannot wait with a staged message. Send them when your agent is free, or remove them.');
+        return stageDraft();
+      }
+      if (!model?.project || !model.trusted || model.busy || elsewhere() || !document.getElementById('objective').value.trim())
         return;
       ask.close();
       ask.send({ session: model.session?.id, revision: model.session?.revision, handoff: Boolean(handoffFrom()) });
     });
+    const stage = document.getElementById('stage');
+    new ResizeObserver(([entry]) => {
+      stage.classList.toggle('compact-stage', entry.contentRect.width < narrowestTalk + narrowestMap + 1);
+      drawDivider();
+    }).observe(stage);
+    const conversation = document.getElementById('conversation');
+    let atBottom = true;
+    let bannerFrame;
+    conversation.addEventListener('scroll', () => {
+      if (conversation.clientHeight) {
+        atBottom = conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop < 3;
+        document.getElementById('jump-latest').hidden = atBottom;
+      }
+      bannerFrame ??= requestAnimationFrame(() => {
+        bannerFrame = undefined;
+        drawBanner();
+      });
+    }, { passive: true });
+    new ResizeObserver(() => {
+      if (atBottom && conversation.clientHeight)
+        conversation.scrollTop = conversation.scrollHeight;
+    }).observe(conversation);
     let fieldWidth;
     new ResizeObserver(([entry]) => {
       if (entry.contentRect.width !== fieldWidth) {
@@ -293,7 +352,7 @@
     const outsideContext = event => {
       if (agentsOpen && !event.target.closest('#agents-chip, #agent-info'))
         showAgents(false, false);
-      if (contextOpen && !event.target.closest('#brief-chip, #context-info'))
+      if (contextOpen && !event.target.closest('#context-state, #brief-chip, #context-info'))
         showContext(false, false);
     };
     document.addEventListener('focusin', outsideContext);
@@ -332,6 +391,24 @@
       items[(items.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
     });
     app.addEventListener('input', event => {
+      const question = event.target.closest('[data-question]');
+      if (question) {
+        const form = question.closest('.request');
+        const send = form.querySelector('[data-answers]');
+        if (!send)
+          return;
+        if (event.target.matches('.reply-text')) {
+          if (event.target.value.trim())
+            question.querySelectorAll('input:checked').forEach(option => { option.checked = false; });
+        } else {
+          const other = question.querySelector('.reply-text');
+          if (other)
+            other.value = '';
+        }
+        send.disabled = !replyFrom(send, form);
+        questionPage(form, Number(form.dataset.page));
+        return;
+      }
       if (event.target.id === 'plan-find')
         return findMember();
       if (event.target.id !== 'criterion-text')
@@ -419,18 +496,139 @@
   }
 
   /** The developer's reply to a question of the agent, from the choice pressed or from the fields. */
+  // Page the existing controls so selected options, custom answers and focus survive navigation.
+  let staging;
+  const deckStates = { held: 'Staged · local', local: 'Answered locally by Alphanso', waiting: 'Waiting for an input window', after: 'After successful completion · may use credits', handed: 'Injecting · acceptance unconfirmed', confirmed: 'Acknowledged', executing: 'Executing', completed: 'Completed', rejected: 'Rejected before dispatch', unknown: 'Delivery unknown · check before retrying' };
+  function deckNotice(text) {
+    const node = document.getElementById('deck-notice');
+    node.hidden = !text;
+    node.textContent = text;
+  }
+
+  function changeDraft(action, id, revision, text, automatic) {
+    const turn = model.session.turn.live?.recordId ?? '';
+    post({ type: 'deck', session: model.session.id, project: model.project.identity, turn, action, id, revision, text, automatic });
+  }
+
+  function stageDraft() {
+    const field = document.getElementById('objective');
+    if (!field.value.trim() || !model.session?.turn.live?.recordId || staging || !model.trusted || elsewhere())
+      return;
+    if (!document.getElementById('attached-file').hidden || ask.files)
+      return deckNotice('Only text can be staged. Remove the attachment first.');
+    staging = { id: crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'), revision: ask.revision, text: field.value, session: model.session.id };
+    changeDraft('stage', staging.id, 0, field.value);
+    renderFeedback();
+  }
+
+  function drawDeck(live) {
+    const deck = document.getElementById('on-deck');
+    const items = model.session?.turn?.deck ?? [];
+    const current = live?.recordId;
+    deck.hidden = !items.length;
+    const assisting = current && live.assisting;
+    deck.querySelector('summary').textContent = 'On deck · ' + items.length + (current ? assisting ? ' · Alphanso checks locally' : ' · Stage keeps text here' : '');
+    const list = document.getElementById('deck-list');
+    const waiting = document.querySelector('#request [data-question]:not([hidden]) input.reply-text[type=text]');
+    const signature = JSON.stringify([items, current, Boolean(waiting), live?.inputWindow, live?.agent, assisting]);
+    if (signature === list.signature)
+      return;
+    list.signature = signature;
+    const route = live?.inputWindow === 'pull' ? live.agent + ' must request input between tools. If it doesn’t, the message stays here.' : live?.inputWindow === 'direct' ? 'Inject before the next request to ' + live.agent + '.' : 'Mid-turn input unavailable. Text stays here.';
+    const checkboxFocused = document.activeElement?.matches('#deck-list [data-action=automatic]');
+    const evidence = (text, label) => {
+      const lines = text.split('\n');
+      const revision = /^(?:Partial saved index|Saved project files) · [\da-f]{10}$/.test(lines.at(-1)) ? lines.pop() : '';
+      return `<p class="deck-advice" role="status">${label ? '<strong>Alphanso</strong> · ' : ''}${escape(lines.join('\n'))}${revision ? '<small>' + escape(revision) + '</small>' : ''}</p>`;
+    };
+    // One card for each staged message: what it is, its text, and under it what can be done with it now.
+    const action = (name, label, title, primary) => `<button type="button" class="${primary ? 'primary' : 'secondary'}" data-action="deck" data-task="${name}"${title ? ` title="${escape(title)}"` : ''}>${label}</button>`;
+    list.innerHTML = items.map((item, at) => {
+      const editable = ['held','waiting','after','rejected'].includes(item.state);
+      const lane = { held: 0, waiting: 0, after: 0, rejected: 0, handed: 1, unknown: 1, confirmed: 2, executing: 3, completed: 4 }[item.state];
+      const track = lane === undefined ? '' : `<ol class="deck-lanes${item.state === 'unknown' ? ' unsure' : ''}" aria-label="Delivery of this message">${['Staged', 'Injecting', 'Acknowledged', 'Executing', 'Completed'].map((name, step) =>
+        `<li class="${step < lane ? 'done' : step === lane ? 'now' : ''}"${step === lane ? ' aria-current="step"' : ''}>${name}</li>`).join('')}</ol>`;
+      return `<div class="deck-item" data-item="${escape(item.id)}" data-revision="${item.revision}" data-state="${escape(item.state)}">
+        <div class="deck-head"><span class="deck-mark" aria-hidden="true">${icons.svg('context', 14)}</span><strong>On deck</strong><span class="deck-state">${escape(deckStates[item.state])}</span><span class="spacer"></span>
+          ${at ? action('up', 'Move up') : ''}${at < items.length - 1 ? action('down', 'Move down') : ''}${editable ? action('edit', 'Edit') : ''}${['unknown', 'handed', 'executing'].includes(item.state) ? '' : action('remove', 'Remove')}</div>
+        ${track}<p class="deck-text">${escape(item.text)}</p>
+        ${item.advice ? evidence(item.advice, true) : ''}
+        ${item.state === 'local' && item.note ? evidence(item.note, false) : item.note ? `<p class="deck-note" role="status">${escape(item.note)}</p>` : ''}<div class="actions">
+        ${editable && item.active && live?.inputWindow && item.state !== 'waiting' ? action('inject', 'Inject', route, true) : ''}
+        ${(item.active || !current) && ['held', 'waiting'].includes(item.state) ? action('local', item.advice ? 'Check again' : 'Answer locally', item.state === 'waiting' ? 'Withdraw the pending injection and check the saved files with Alphanso.' : 'Check saved files with Alphanso. Nothing is sent.') : ''}
+        ${editable && item.active && item.state !== 'after' ? action('after', 'After turn', 'Sends it as a new message when this run has ended. This may use credits of your agent.') : ''}
+        ${editable && waiting ? action('use', 'Use as answer') : ''}
+        ${['waiting','after'].includes(item.state) ? action('hold', 'Hold', 'Keeps the text here and sends nothing.') : ''}
+        ${editable && !current ? action('restore', 'Review follow-up') : ''}</div></div>`;
+    }).join('') + (current ? `<p class="deck-route">${escape(route)}</p><label class="deck-assist"><input type="checkbox" data-action="automatic"${assisting ? ' checked' : ''}><span>Let Alphanso check current and new drafts this turn. A complete local answer cancels a pending injection.</span></label>` : '');
+    if (checkboxFocused)
+      list.querySelector('[data-action=automatic]')?.focus({ preventScroll: true });
+  }
+
+  function deckAction(target) {
+    const row = target.closest('[data-item]');
+    const item = model.session.turn.deck.find(item => item.id === row.dataset.item && item.revision === Number(row.dataset.revision));
+    if (!item)
+      return;
+    const task = target.dataset.task;
+    if (task === 'use' || task === 'restore') {
+      const field = task === 'use' ? document.querySelector('#request [data-question]:not([hidden]) input.reply-text[type=text]') : document.getElementById('objective');
+      if (!field || field.value || item.text.length > field.maxLength || (task === 'use' && /[\r\n]/.test(item.text)))
+        return deckNotice('Keep your current draft. Clear the field first and check the answer length.');
+      field.value = item.text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.focus();
+      if (item.state !== 'held')
+        changeDraft('hold', item.id, item.revision);
+      return;
+    }
+    if (task === 'edit') {
+      if (item.state === 'waiting' || item.state === 'after') {
+        changeDraft('hold', item.id, item.revision);
+        return deckNotice('Delivery withdrawn. Choose Edit to revise the held text.');
+      }
+      const input = document.createElement('textarea');
+      input.maxLength = 20000;
+      input.value = item.text;
+      row.querySelector('.deck-text').replaceWith(input);
+      target.dataset.task = 'save';
+      target.textContent = 'Save and hold';
+      input.focus();
+      return;
+    }
+    changeDraft(task === 'save' ? 'edit' : task, item.id, item.revision, row.querySelector('textarea')?.value);
+  }
+
+  function questionPage(form, page = 0) {
+    const fields = [...form.querySelectorAll('[data-question]')];
+    if (!fields.length || !form.querySelector('[data-position]'))
+      return;
+    const index = Math.max(0, Math.min(fields.length - 1, page));
+    form.dataset.page = String(index);
+    fields.forEach((field, at) => { field.hidden = at !== index; });
+    form.querySelector('[data-position]').textContent = 'Question ' + (index + 1) + ' of ' + fields.length;
+    const back = form.querySelector('[data-action="prev-question"]');
+    const next = form.querySelector('[data-action="next-question"]');
+    if (next) {
+      next.hidden = index === fields.length - 1;
+      next.disabled = !fields[index].querySelector('input:checked') && !fields[index].querySelector('.reply-text')?.value.trim();
+      back.hidden = !index;
+    }
+    form.querySelector('[data-answers]').hidden = index !== fields.length - 1;
+  }
+
   function replyFrom(target, form) {
     const { answers, choice } = target.dataset;
-    if (choice !== undefined)
-      return { choice };
-    if (!answers)
+    if (!answers && choice !== 'accept')
+      return choice === undefined ? undefined : { choice };
+    const fields = [...form.querySelectorAll('[data-question]')].map(item => {
+      const typed = item.querySelector('.reply-text')?.value.trim();
+      const selected = [...item.querySelectorAll('input:checked')].map(option => option.value);
+      return [item.dataset.question, typed ? [typed] : selected];
+    });
+    if (answers && (!fields.length || fields.some(([, values]) => !values.length)))
       return undefined;
-    return {
-      answers: Object.fromEntries([...form.querySelectorAll('[data-question]')].map(item => {
-        const typed = item.querySelector('.reply-text')?.value.trim();
-        return [item.dataset.question, [typed || item.querySelector('input[type="radio"]:checked')?.value].filter(Boolean)];
-      }))
-    };
+    return { ...(choice === undefined ? {} : { choice }), ...(fields.length ? { answers: Object.fromEntries(fields) } : {}) };
   }
 
   function openEvidence(session, id) {
@@ -455,6 +653,12 @@
     if (!target)
       return;
     const { action } = target.dataset;
+    if (action === 'deck')
+      return deckAction(target);
+    if (action === 'automatic') {
+      changeDraft('assist', '', 0, undefined, target.checked);
+      return;
+    }
     if (['options', 'sendReview', 'recheckReview', 'closeReview'].includes(action)) {
       target.disabled = true;
       post({
@@ -470,11 +674,46 @@
       const run = model.session.turn.messages.flatMap(message => message.runs).find(item => item.id === target.dataset.id);
       if (run?.review?.notes.length)
         suggest(`Please check these points in your last answer:\n${run.review.notes.map(note => `- ${note.request || note.text}`).join('\n')}`);
+    } else if (action === 'jump-latest') {
+      const conversation = document.getElementById('conversation');
+      conversation.scrollTop = conversation.scrollHeight;
+    } else if (action === 'prior-result') {
+      const row = [...document.querySelectorAll('#live [data-operation]')].find(node => node.dataset.operation === target.dataset.id);
+      if (row) {
+        row.open = true;
+        row.scrollIntoView({ block: 'center' });
+        row.querySelector('summary').focus({ preventScroll: true });
+      }
+    } else if (action === 'banner-top') {
+      // The start of the message that the banner names, from wherever the reader is.
+      const row = [...document.querySelectorAll('#messages > .message[data-message]')].find(item => item.dataset.message === target.dataset.message);
+      const scroller = document.getElementById('conversation');
+      if (row)
+        scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 14;
+    } else if (action === 'run-top') {
+      // The start of the run that is going. The Latest button leads back to its end.
+      document.querySelector('#live > .run')?.scrollIntoView({ block: 'start' });
+    } else if (action === 'dismiss-advice') {
+      dismissedAdvice = target.dataset.id;
+      renderLive();
+    } else if (action === 'jump-question') {
+      document.querySelector('#request .request')?.focus();
+    } else if (action === 'focus-question') {
+      const form = target.closest('.request');
+      target.textContent = form.classList.toggle('focus-question') ? 'Return' : 'Focus';
+    } else if (action === 'next-question' || action === 'prev-question') {
+      const form = target.closest('.request');
+      questionPage(form, Number(form.dataset.page) + (action === 'next-question' ? 1 : -1));
+      form.querySelector('.question-fields').scrollTop = 0;
+      form.focus({ preventScroll: true });
     } else if (action === 'reply') {
       const form = target.closest('.request');
       const reply = replyFrom(target, form);
+      if (target.dataset.answers && !reply)
+        return;
       for (const control of form.querySelectorAll('button, input'))
         control.disabled = true;
+      document.getElementById('objective').focus({ preventScroll: true });
       post({ type: 'question', action: 'reply', project: model.project.identity, session: model.session.id, ticket: form.dataset.ticket, reply });
     } else if (action === 'criterion') {
       const { id, met, remove } = target.dataset;
@@ -521,10 +760,12 @@
         watch: target.dataset.remove ? undefined : form?.querySelector('input[name="watch"]')?.value,
         note: form?.dataset.decision || undefined, value, scope: form?.querySelector('input[name="decision-scope"]:checked')?.value || form?.dataset.scope || 'objective'
       });
+    } else if (action === 'stop-run') {
+      target.disabled = true;
+      post({ type: 'question', action: 'stop', project: model.project.identity, session: target.dataset.id, ticket: target.dataset.ticket });
     } else if (action === 'question') {
       // One press, one request. The host draws the next state, which brings its own buttons.
-      for (const other of document.querySelectorAll('[data-action="question"]'))
-        other.disabled = true;
+      target.disabled = true;
       post({ type: 'question', action: target.dataset.step, project: model.project.identity, session: model.session.id, ticket: target.dataset.ticket });
     } else if (action === 'handoff') {
       target.disabled = true;
@@ -593,6 +834,8 @@
       openCrumb(target.dataset.path);
     } else if (action === 'travel') {
       path.travel(Number(target.dataset.by));
+    } else if (action === 'addWebsite') {
+      post({ type: 'addWebsite' });
     } else if (action === 'source') {
       post({ type: 'source', path: target.dataset.path, line: target.dataset.line ? Number(target.dataset.line) : undefined, project: target.dataset.project });
     } else if (action === 'focus') {
@@ -661,7 +904,7 @@
   /** Whether new work belongs to another project. Controls that would start some are off, and the notice says why. */
   const elsewhere = () => model.work?.state === 'another-project';
   /** Whether the map stands on this page, where a file can be brought into view. */
-  const mapHere = () => mapOnly || model.pane === 'split' && !narrow.matches && !model.storageOpen;
+  const mapHere = () => mapOnly || model.pane === 'split' && !narrow.matches && !document.getElementById('stage')?.classList.contains('compact-stage') && !model.storageOpen;
   const working = () => ['asking', 'starting', 'working'].includes(model?.session?.turn?.live?.state);
   const handoffKey = () => `${model.session?.id} ${model.composer?.agentId}`;
   const handoffFrom = () => withoutHandoff === handoffKey() ? undefined : model.composer?.handoffFrom;
@@ -671,12 +914,18 @@
     const place = document.getElementById('feedback');
     if (!place)
       return;
-    place.textContent = model?.project ? ask.message : 'Open a local project folder to start.';
+    place.textContent = model?.project ? !model.trusted ? 'Trust this workspace to send messages.' : ask.message : 'Open a local project folder to start.';
     place.hidden = !place.textContent;
     place.classList.toggle('warn', ask.warning);
     const send = document.getElementById('send');
-    send.disabled = ask.busy || Boolean(model?.busy) || !model?.project || !model.trusted || working() || elsewhere() || !document.getElementById('objective').value.trim();
-    send.title = working() ? 'Wait for the answer or stop it first' : 'Send (Enter). Shift and Enter starts a new line.';
+    const live = model?.session?.turn?.live;
+    const stage = working() && Boolean(live.recordId);
+    send.setAttribute('aria-busy', String(ask.busy));
+    send.setAttribute('aria-label', stage ? 'Stage follow-up locally' : 'Send message');
+    send.setAttribute('aria-disabled', String(ask.busy || Boolean(staging)));
+    send.disabled = !ask.busy && !staging && (!model?.project || !model.trusted || (!stage && (Boolean(model.busy) || working())) || elsewhere() || !document.getElementById('objective').value.trim());
+    send.title = stage ? 'Stage a separate follow-up locally (Enter). This does not answer a question.' : 'Send message (Enter)';
+    drawDeck(live);
   }
 
   function renderWork() {
@@ -726,7 +975,7 @@
       ${row(null, viewing ? 'Back to my plan' : 'My plan', choices.plan)}${plans.map(item => row(item.id, item.name, item.draft ? 'Coming soon' : '')).join('')}
       ${role ? `<div class="plan-roles" role="group" aria-label="Role in the workspace">${roles.map(([id, label]) => `<button type="button" id="role-${id}" data-action="see-role" data-role="${id}" aria-pressed="${role === id}">${label}</button>`).join('')}</div>` : ''}
       ${members.length ? `<p class="muted plan-members-head">A member of your workspace</p>${members.length > 8 ? '<input type="search" id="plan-find" placeholder="Find a member" aria-label="Find a member">' : ''}<div class="plan-members">${members.map(item => row(item.id, item.name, item.note, ` data-find="${escape(item.name.toLowerCase())}"`)).join('')}</div>` : ''}
-      ${viewing && !assigned ? '<p class="muted">This account service does not say yet which views a plan has, so every view stays.</p>' : ''}`}
+      ${viewing && !assigned ? '<p class="muted">This account service does not say yet which views a plan has, so the Free views are shown.</p>' : ''}`}
       <div class="plan-menu-end"><button type="button" class="link" id="compare-plans" data-action="plans" title="Opens the pricing page in your browser">Compare plans on the website</button></div></div>`;
   }
 
@@ -821,12 +1070,13 @@
   const kinds = { delete: 'deletes', edit: 'edits', read: 'reads', search: 'searches' };
 
   /** One conversation on the map: who works, on what, where now, and the files before that. */
-  function runCard({ agent, began, ended, id, now, objective, places }) {
+  function runCard({ agent, began, ended, id, now, objective, places, stopTicket }) {
+    const stop = stopTicket && id !== model.session?.id ? `<button type="button" class="link" data-action="stop-run" data-id="${escape(id)}" data-ticket="${escape(stopTicket)}" aria-label="Stop ${escape(agent)} run">Stop</button>` : '';
     const last = places.at(-1);
     const words = ended ? `ended${last ? ` in ${fileName(last.path)}` : ''}` : now ?? (last ? `${kinds[last.kind] ?? 'works in'} ${fileName(last.path)}` : 'at work');
     const before = [...new Set(places.map(item => item.path).reverse())].slice(0, 3);
     return `<div class="run-card${ended ? ' ended' : ''}" data-shade="${atlas.runShade(id)}"><div class="run-who"><i aria-hidden="true"></i><strong>${escape(agent)}</strong><span class="run-now" title="${escape(words)}">${escape(words)}</span>
-      ${ended ? `<span class="muted">${turn.duration(Date.parse(ended) - Date.parse(began))}</span>` : `<time class="muted" data-began="${escape(began)}"></time><button type="button" class="link" data-action="follow" data-id="${escape(id)}" aria-pressed="${followed === id}" title="The map moves along with this agent">${followed === id ? 'Following' : 'Follow'}</button>`}</div>
+      ${ended ? `<span class="muted">${turn.duration(Date.parse(ended) - Date.parse(began))}</span>` : `<time class="muted" data-began="${escape(began)}"></time><button type="button" class="link" data-action="follow" data-id="${escape(id)}" aria-pressed="${followed === id}" title="The map moves along with this agent">${followed === id ? 'Following' : 'Follow'}</button>${stop}`}</div>
       <div class="run-where"><span class="muted" title="${escape(objective)}">${escape(objective)}</span>${before.map((name, at) => `<button type="button" class="${at || ended ? '' : 'here'}" data-action="focus" data-path="${escape(name)}" title="${escape(name)}">${escape(fileName(name))}</button>`).join('')}</div></div>`;
   }
 
@@ -951,10 +1201,8 @@
       <div class="actions">${details}</div></li>`;
     const cards = [];
     if (active) {
-      const stop = live.stoppable ? `<button type="button" class="link" data-action="question" data-step="stop" data-ticket="${escape(live.ticket)}">Stop</button>` : '';
-      const step = live.steps.at(-1);
-      cards.push(row(live.agent, live.state, `<time data-began="${escape(live.began)}"></time>`,
-        session.objective, step && `${step.state} · ${step.title}`, more('', 'Current request') + stop));
+      cards.push(row(live.agent, turn.nowText(live), `<time data-began="${escape(live.began)}"></time>`,
+        session.objective, [plural(live.steps.length, 'step'), turn.work(live.work)].filter(Boolean).join(' · '), more('', 'View details')));
     }
     const tasks = new Map(session?.turn?.messages.flatMap(message => message.runs.map(run => [run.id, message.question])));
     for (const run of [...runs].reverse()) {
@@ -1003,7 +1251,8 @@
     if (!contextOpen && !agentsOpen)
       return;
     const info = document.getElementById(agentsOpen ? 'agent-info' : 'context-info');
-    const button = document.getElementById(agentsOpen ? 'agents-chip' : 'brief-chip').getBoundingClientRect();
+    const chip = document.getElementById(agentsOpen ? 'agents-chip' : 'brief-chip');
+    const button = (chip.getClientRects().length ? chip : document.getElementById('commands-button')).getBoundingClientRect();
     const pane = document.getElementById('talk').getBoundingClientRect();
     const width = Math.min(400, pane.width - 16);
     const bottom = Math.min(innerHeight - 8, button.top - 6);
@@ -1023,7 +1272,7 @@
     trigger.classList.toggle('off', !model.brief);
     trigger.title = model.brief
       ? `${name}. Relevant saved project details accompany your next eligible message unless this conversation already received the same context.`
-      : `${name}. Your next message omits automatic project details. Agent tools are controlled separately.`;
+      : `${name}. Your next message omits the automatic brief. ${model.composer?.profileLabel ?? 'Your agent'} can still request permitted project tools.`;
     trigger.setAttribute('aria-label', trigger.title);
     trigger.setAttribute('aria-expanded', String(contextOpen));
     const info = document.getElementById('context-info');
@@ -1527,7 +1776,7 @@
   }
 
   /** How the plan draws a picture: `space`, `flat` or `off`. */
-  const depth = picture => model.pictures?.[picture] ?? 'flat';
+  const depth = picture => model.pictures?.[picture] ?? 'off';
 
   function spatial() {
     return !saved.flat && sceneReady() && depth('map') === 'space';
@@ -1905,7 +2154,7 @@
 
   // ---------- Width of the map ----------
   const narrowestMap = 250;
-  const narrowestTalk = 340;
+  const narrowestTalk = 380;
 
   const stageWidth = () => document.getElementById('stage').clientWidth;
   const widestMap = () => Math.max(narrowestMap, stageWidth() - narrowestTalk - 1);
@@ -1999,9 +2248,10 @@
     const { composer, index, sessions } = model;
     const changes = !index ? '' : !index.gitAvailable ? '<p class="muted">Git status is unavailable for this folder.</p>' : !index.changes.length ? '<p class="muted">No pending change.</p>'
       : `<ul class="plain">${index.changes.slice(0, 12).map(change => `<li><button type="button" class="link" data-action="focus" data-path="${escape(change.path)}">${escape(change.path)}</button><span class="muted">${escape(change.status)}</span></li>`).join('')}</ul>`;
-    const missing = composer && !composer.agentCount && !composer.local;
+    const missing = composer && !composer.agentCount;
     return `<div class="welcome">${missing ? `<div class="banner warn"><p>No coding agent was found on this computer. Install the one that you want to use, name the command that starts it, or connect a provider with your own key.</p><div class="actions">${turn.button('Create provider', 'palette', { primary: true, data: { id: 'providers' } })}${turn.button('Open Coding agents', 'palette', { data: { id: 'agents' } })}</div></div>` : ''}
-      <p>Write below what you want done. ${agentName() ? `${escape(agentName())} does the work` : 'Your coding agent does the work'} with the account, tools and permissions that it has. Afterwards Alphanso shows what changed, what depends on it and what is still unverified.</p>
+      <h2>What would you like to work on?</h2>
+      ${missing ? '' : `<p>${escape(agentName() || 'Your selected provider')} does the work with the account, tools and permissions that it has. Afterwards Alphanso shows what changed, what depends on it and what is still unverified.</p>`}
       ${index ? `<p class="muted">${plural(index.files, 'file')} and ${plural(index.relationships, 'relationship')} read${index.partial ? ', with partial coverage' : ''}.</p>` : ''}
       ${index ? `<h3>Pending changes</h3>${changes}` : ''}
       ${model.skills?.length ? `<h3>Work that repeats</h3>${model.skills.map(skillCard).join('')}` : ''}
@@ -2009,15 +2259,84 @@
   }
 
   /** Replaces the contents of a panel only when they differ, with the open sections, the control in use and typed text kept. */
+  // Reconcile only locally rendered, escaped fragments. Operations own their disclosure state.
+  function patchChildren(parent,desired){
+    const key = node=>node.nodeType===1 ? node.getAttribute('data-k') || node.getAttribute('id') : null
+    const before=Array.from(parent.childNodes)
+    const index=new Map(before.filter(key).map(n=>[key(n),n]))
+    let cursor=parent.firstChild
+    for(const src of Array.from(desired.childNodes)){
+      const k=key(src)
+      let dst=k?index.get(k):cursor
+      if(!dst || key(dst)!==k || dst.nodeType!==src.nodeType || dst.nodeName!==src.nodeName){
+        dst=document.importNode(src, true)
+        parent.insertBefore(dst,cursor)
+      }else{
+        if(dst!==cursor) {
+          if (parent.moveBefore && dst.isConnected)
+            parent.moveBefore(dst,cursor)
+          else
+            parent.insertBefore(dst,cursor)
+        }
+        if(dst.nodeType===3){
+          const value=src.nodeValue
+          if(value!==dst.nodeValue) {
+            if(value.startsWith(dst.nodeValue))dst.appendData(value.slice(dst.nodeValue.length))
+            else dst.nodeValue=value
+          }
+        }else if(dst.nodeType===1){
+          // Local disclosures belong to the person reading this operation.
+          const keep=a=>dst.nodeName==='DETAILS' && a==='open'
+          for(const name of dst.getAttributeNames())if(!keep(name)&&!src.hasAttribute(name))dst.removeAttribute(name)
+          for(const name of src.getAttributeNames())if(!keep(name)&&dst.getAttribute(name)!==src.getAttribute(name))
+            dst.setAttribute(name,src.getAttribute(name))
+          patchChildren(dst,src)
+        }
+      }
+      cursor=dst.nextSibling
+    }
+    while(cursor){const next=cursor.nextSibling;parent.removeChild(cursor);cursor=next}
+  }
+
   function redraw(panel, html) {
-    if (panel.drawn === html)
+    const scope = JSON.stringify([model.project?.identity, model.session?.id]);
+    const same = panel.dataset.scope === scope && panel.dataset.objective === (model.session?.id ?? '');
+    if (same && panel.drawn === html)
       return false;
-    const same = panel.dataset.objective === (model.session?.id ?? '');
+    panel.dataset.scope = scope;
     const place = same ? readingPlace(panel) : undefined;
     const typed = same ? unsavedDecisions(panel) : undefined;
     panel.drawn = html;
     panel.dataset.objective = model.session?.id ?? '';
-    panel.innerHTML = html;
+    if (panel.id === 'messages' || panel.id === 'live') {
+      const incoming = document.createElement('template');
+      incoming.innerHTML = html;
+      if (panel.id === 'messages') {
+        const pending = optimistic;
+        const last = incoming.content.querySelector('.message:last-child');
+        if (pending && pending.request.project === model.project.identity &&
+            last && last.dataset.message !== pending.before && last.querySelector('.asked p')?.textContent === pending.request.text.trim()) {
+          pending.item.dataset.k = last.dataset.k;
+          optimistic = undefined;
+        } else if (pending && pending.request.project === model.project.identity && pending.request.session === model.session?.id)
+          incoming.content.append(pending.item.cloneNode(true));
+        else
+          optimistic = undefined;
+        const active = document.querySelector('#live > [data-k]');
+        const target = active && [...incoming.content.querySelectorAll('.run[data-k]')].find(row => row.dataset.k === active.dataset.k);
+        if (same && target) {
+          const message = [...panel.children].find(row => row.dataset.k === target.parentElement.dataset.k);
+          if (message && message.moveBefore)
+            message.moveBefore(active, null);
+          else if (message)
+            message.append(active);
+        }
+      }
+      if (!same && ![...panel.children].some(item => item.dataset.k?.startsWith('message-') && item === optimistic?.item) && !panel.querySelector('.message:not([data-message])'))
+        panel.replaceChildren();
+      patchChildren(panel, incoming.content);
+    } else
+      panel.innerHTML = html;
     for (const section of panel.querySelectorAll('details[data-key]'))
       section.open = toggled.get(`${model.session?.id} ${section.dataset.key}`) ?? section.open;
     restorePlace(panel, place);
@@ -2034,19 +2353,23 @@
   /** Runs a change of the conversation and keeps its end in view when the reader was at the end. */
   function following(change, always = false) {
     const scroller = document.getElementById('conversation');
-    const atEnd = always || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
+    // Only follow an actual end position. A resize can put a reader partway through the last message.
+    const atEnd = always || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 3;
     change();
     if (atEnd)
       scroller.scrollTop = scroller.scrollHeight;
   }
 
   /** The message that is on its way. It is drawn again many times a second, apart from everything else. */
+  let pendingFrame;
+  /** The notice of Alphanso that the developer put away in this run. */
+  let dismissedAdvice;
   function renderLive() {
     const { session } = model;
     const live = session?.turn?.live;
     const panel = document.getElementById('live');
     if (!selecting())
-      following(() => redraw(panel, live ? turn.live(live, { answer: live.state === 'local' ? results.answer(session) : '' }) : ''));
+      following(() => redraw(panel, live ? turn.live(live, { answer: live.state === 'local' && !session.turn.messages.at(-1)?.release ? results.answer(session) : '', dismissed: dismissedAdvice }) : ''));
     for (const clock of panel.querySelectorAll('time[data-began]'))
       clock.textContent = turn.duration(Date.now() - Date.parse(clock.dataset.began));
     const request = document.getElementById('request');
@@ -2054,10 +2377,15 @@
     if ((request.dataset.ticket ?? '') !== asked) {
       request.dataset.ticket = asked;
       request.innerHTML = turn.request(live);
+      if (asked) {
+        const form = request.querySelector('.request');
+        if (form)
+          questionPage(form);
+      }
       if (asked && document.activeElement === document.body)
         request.querySelector('.request')?.focus();
     }
-    const status = !session || !live ? announced && session?.turn?.messages.at(-1)?.runs.length ? 'The agent ended.' : '' : `${live.ticket}${live.state}`;
+    const status = !session || !live ? announced && session?.turn?.messages.at(-1)?.runs.length ? (session.turn.messages.at(-1).runs.at(-1).agent || 'Agent') + ' finished.' : '' : `${live.ticket}${live.state}`;
     if (status !== announced) {
       announced = live ? status : '';
       document.getElementById('announce').textContent = live ? turn.nowText(live) : status;
@@ -2072,10 +2400,43 @@
     model.notice && `<div class="banner" role="status">${escape(model.notice)}</div>`, ...overlaps].filter(Boolean).join('');
   }
 
+  /** The message whose turn is at the top of the conversation: the last one that has scrolled out above it. */
+  function readingMessage() {
+    const rows = [...document.querySelectorAll('#messages > .message[data-message]')];
+    const edge = document.getElementById('conversation').getBoundingClientRect().top + 4;
+    let at = 0;
+    for (const [position, row] of rows.entries()) {
+      const asked = row.querySelector(':scope > .asked');
+      if (asked && asked.getBoundingClientRect().bottom <= edge)
+        at = position;
+    }
+    return { at, row: rows[at], total: rows.length };
+  }
+
+  /** The banner is a ladder. It names the first message until that scrolls away, then the one that took its place. */
+  function drawBanner() {
+    const rung = document.querySelector('#objective-title .rung');
+    if (!rung)
+      return;
+    const { session } = model ?? {};
+    const reading = session && saved.part !== 'evidence' ? readingMessage() : undefined;
+    const text = !session ? model?.project ? 'New objective' : 'No project'
+      : reading?.row && reading.at ? reading.row.querySelector(':scope > .asked p')?.textContent ?? session.title : session.title;
+    if (rung.textContent !== text)
+      rung.textContent = text;
+    rung.dataset.message = reading?.row?.dataset.message ?? '';
+    rung.disabled = !reading?.row;
+    rung.title = reading?.row ? text + '\nGo to the start of this message' : '';
+    const count = reading && reading.total > 1 ? (reading.at + 1) + ' / ' + reading.total : '';
+    const counter = rung.nextElementSibling;
+    if (counter.textContent !== count)
+      counter.textContent = count;
+  }
+
   function renderTalk() {
     const { session } = model;
     const tab = session ? saved.part : 'conversation';
-    document.getElementById('objective-title').textContent = session ? session.title : model.project ? 'New objective' : 'No project';
+    drawBanner();
     document.getElementById('handoff').innerHTML = session ? turn.handoff(session.handoff) : '';
     document.getElementById('tabs').hidden = !session;
     for (const name of ['conversation', 'evidence']) {
@@ -2096,11 +2457,15 @@
       redraw(messages, session?.turn ? turn.messages({
         forgetting, live: session.turn.live, messages: session.turn.messages, result: results.card(session.turn.report, session.turn.reporting), savedAnswers: session.savedAnswers, to: agentName()
       }) : session ? '<p class="muted">This objective holds no message.</p>' : welcome());
-    }, messages.dataset.latest !== latest && Boolean(session));
+    }, messages.dataset.objective !== session?.id && Boolean(session));
+    const showFinding = messages.dataset.latest !== latest && session?.turn?.messages.at(-1)?.release;
     messages.dataset.latest = latest;
     renderLive();
+    drawBanner();
+    if (showFinding)
+      messages.lastElementChild?.querySelector('.release-result')?.scrollIntoView({ block: 'start' });
     if (session?.investigations.length && tab === 'evidence')
-      redraw(document.getElementById('evidence'), results.evidence(session, { draft: criterion, savedSection: turn.saved(session) }));
+      redraw(document.getElementById('evidence'), results.evidence(session, { draft: criterion, savedSection: turn.saved(session), context: turn.contextReceipt }));
     showSaved();
   }
 
@@ -2226,6 +2591,26 @@
 
   window.addEventListener('message', event => {
     const message = event.data;
+    if (message?.type === 'deck') {
+      if (message.id === staging?.id) {
+        const field = document.getElementById('objective');
+        if (message.accepted && model.session?.id === staging.session && ask.revision === staging.revision && field.value === staging.text) {
+          field.value = '';
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('on-deck').open = true;
+        }
+        staging = undefined;
+      }
+      deckNotice(message.accepted ? '' : 'Change declined. Check the current turn and the 12-item limit.');
+      renderFeedback();
+      return;
+    }
+    if (message?.type === 'contextPreview')
+      return ask.displayPreview(message);
+    if (message?.type === 'submitted' && optimistic?.request.requestId === message.requestId && !message.accepted) {
+      optimistic.item.remove();
+      optimistic = undefined;
+    }
     if (message?.type === 'model') {
       const previousProject = model?.project?.identity;
       const previousSession = model?.session?.id;
@@ -2257,8 +2642,17 @@
       const { session } = model ?? {};
       if (shellBuilt && !mapOnly && session?.turn && session.id === message.session && model.project.identity === message.project) {
         session.turn.live = message.live;
-        renderLive();
-        renderAgents();
+        pendingFrame ??= requestAnimationFrame(() => {
+          pendingFrame = undefined;
+          renderLive();
+          renderAgents();
+          if (saved.part === 'evidence' && model.session?.investigations.length)
+            redraw(document.getElementById('evidence'), results.evidence(model.session, { draft: criterion, savedSection: turn.saved(model.session), context: turn.contextReceipt }));
+        });
+        if (message.runs && model.activity) {
+          model.activity.runs = message.runs;
+          showRuns();
+        }
       }
     } else if (message?.type === 'workflow') {
       if (model?.runsAvailable && !mapOnly && model.project?.identity === message.project && model.session?.id === message.session) {

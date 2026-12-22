@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { suggest as suggestMentions } from '@moesis/alphanso/project-mentions';
 import type { ProjectSession, ProjectSessionStrategy } from '@moesis/alphanso/project-workspace';
 import { AgentFailure } from '@moesis/moesis/agents';
 import { clientHome } from '@moesis/moesis/client-home';
@@ -30,6 +31,7 @@ type Selection = {
   profileId: string;
   /** The coding agent that receives the messages. Absent for `local` and while none is here. */
   agentId?: string;
+  problem?: string;
   permission: ProjectSessionStrategy['permission']
 };
 
@@ -58,6 +60,8 @@ const checkRights = [
  * records the developer's selection. It reads no key.
  */
 export function composerService(context: vscode.ExtensionContext, service: ProjectSessionService, links: {
+  /** The active local account boundary. */
+  scope(): string;
   /** The program that offers the read-only project tools to an agent. */
   tools: Parameters<typeof codingAgents>[2];
   /** Work profiles of the developer's own providers. */
@@ -67,7 +71,7 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
 }) {
   const home = clientHome(() => service.homes().moesis.path);
   const voice = dictation(() => join(service.homes().moesis.path, 'speech'));
-  const agents = codingAgents(context, home, links.tools, links.models);
+  const agents = codingAgents(context, home, links.tools, links.models, links.scope);
   /** Carries the objective whose agent changed, or nothing when the change concerns the whole project. */
   const selectionChanged = new vscode.EventEmitter<string | undefined>();
   let observedSelections = '';
@@ -117,11 +121,13 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
     const saved = composer[identity];
     const permission = saved?.permission ?? 'ask';
     const retired = (id: string | undefined) => !id || id === 'automatic';
-    const usual = Object.values(composer).map(item => item.profileId).filter(id => known.has(id)).at(-1) ?? [...known][0] ?? '';
+    const usual = [...known][0] ?? localOnly;
     const own = ownChoice(owner);
     const profileId = !retired(own) ? own! : !retired(saved?.profileId) ? saved!.profileId : usual;
     const agentId = profileId.startsWith('team.') ? shared.find(item => `team.${item.id}` === profileId)?.agentId : profileId;
-    return { profileId, permission, ...(agentId && agentId !== localOnly && known.has(agentId) ? { agentId } : {}) };
+    const profile = profiles.find(item => ownProfileId(item.id) === profileId);
+    const problem = profile && !profile.available ? profile.detail : undefined;
+    return { profileId, permission, problem, ...(agentId && agentId !== localOnly && known.has(agentId) ? { agentId } : {}) };
   }
 
   async function requireChoice(profileId: string): Promise<void> {
@@ -129,7 +135,7 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
       throw new Error('That agent or profile is not available.');
   }
 
-  /** Records the agent of one objective. Other objectives and the next new one keep theirs. */
+  /** Pins this objective to its chosen profile independently of the project default. */
   async function assign(sessionId: string, profileId: string): Promise<void> {
     await requireChoice(profileId);
     const { [sessionId]: _, ...others } = objectiveAgents();
@@ -162,7 +168,8 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
   async function rows(selected: string): Promise<ComposerChoice[]> {
     const [here, shared, profiles] = await Promise.all([agents.list(), teamProfiles(), links.models.list()]);
     return [
-      ...here.map(agent => ({ id: agent.id, label: agent.label, detail: agent.added ? agent.detail : 'Uses its own account, model and permissions', available: true, group: 'Coding agents' })),
+      // An agent chooses its own model and reasoning. Moesis reads neither, and says where they are set.
+      ...here.map(agent => ({ id: agent.id, label: agent.label, detail: `${agent.detail} · Model and reasoning are set in ${agent.label}`, available: true, group: 'Coding agents' })),
       ...profiles.map(profile => ({ id: ownProfileId(profile.id), label: profile.label, detail: profile.detail, available: profile.available, group: 'Your providers' })),
       ...shared.map(item => ({
         id: `team.${item.id}`, label: item.name, group: `Shared by ${item.team}`, available: here.some(agent => agent.id === item.agentId),
@@ -176,14 +183,14 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
   async function choices(identity: string, owner?: ProfileOwner) {
     const current = await selection(identity, owner);
     const listed = await rows(current.profileId);
-    const chosen = listed.find(item => item.selected && item.available);
+    const chosen = listed.find(item => item.selected);
     const state = owner?.conversation ? agents.state(owner.conversation) : undefined;
     const known = state?.agent === current.agentId ? state : undefined;
     const mode = known?.modes.find(item => item.id === known.mode)?.label ?? known?.permission;
     return {
       agentId: current.agentId, agentCount: listed.filter(item => item.available && item.id !== localOnly).length, checks: current.permission, local: current.profileId === localOnly, mode, model: known?.model,
       permissionLabel: current.profileId === localOnly ? checkRights.find(item => item.id === current.permission)!.label : mode ?? `Set by ${chosen?.label ?? 'the agent'}`,
-      profileAvailable: Boolean(chosen), profileId: current.profileId, profileLabel: chosen?.label ?? missingAgent
+      profileAvailable: Boolean(chosen?.available), profileId: current.profileId, profileLabel: chosen ? chosen.label + (chosen.available ? '' : ' (unavailable)') : current.profileId ? 'Selected agent unavailable' : missingAgent
     };
   }
 
@@ -215,7 +222,11 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
     if (!agentId || !owner.conversation)
       throw new AgentFailure('missing', 'Choose who answers first.');
     const conversation = await agents.converse(owner.conversation, agentId, chosen.root, owner.resume);
-    await conversation.session.setMode(choice.slice('mode.'.length));
+    const mode = choice.slice('mode.'.length);
+    if (!conversation.session.modes.some(item => item.id === mode) ||
+      (await selection(chosen.identity, owner)).agentId !== agentId)
+      throw new AgentFailure('failed', 'This mode is unavailable for the current agent. Reopen Permissions.');
+    await conversation.session.setMode(mode);
     selectionChanged.fire(undefined);
   }
 
@@ -226,15 +237,17 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
   }
 
   /** The agent and permission for the next new objective of a project, by the names the composer shows. */
-  async function summary(identity: string): Promise<{
+  async function summary(identity: string, session?: ProjectSession): Promise<{
+    agentId?: string;
     agents: number;
     local: boolean;
     permissionLabel: string;
     profileAvailable: boolean;
+    profileId: string;
     profileLabel: string
   }> {
-    const { agentCount, local, permissionLabel, profileAvailable, profileLabel } = await choices(identity);
-    return { agents: agentCount, local, permissionLabel, profileAvailable, profileLabel };
+    const { agentCount, agentId, local, permissionLabel, profileAvailable, profileId, profileLabel } = await choices(identity, { session });
+    return { agentId, agents: agentCount, local, permissionLabel, profileAvailable, profileId, profileLabel };
   }
 
   /**
@@ -250,46 +263,7 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
       return [];
     const index = await service.index(chosen);
     // Only what was read can be asked about, so pictures and other unread files are not offered.
-    const paths = [...index.sources.keys()];
-    const folders = new Set<string>();
-    for (const path of paths) {
-      for (let slash = path.indexOf('/'); slash > 0; slash = path.indexOf('/', slash + 1))
-        folders.add(path.slice(0, slash));
-    }
-    const last = (path: string) => path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-    const slash = query.lastIndexOf('/');
-    const directory = slash >= 0 ? query.slice(0, slash) : '';
-    const partial = (slash >= 0 ? query.slice(slash + 1) : query).toLowerCase();
-    if (!query || (slash >= 0 && folders.has(directory))) {
-      const prefix = directory ? `${directory}/` : '';
-      const childFolders = new Set<string>();
-      const files: string[] = [];
-      for (const path of paths) {
-        if (!path.startsWith(prefix))
-          continue;
-        const rest = path.slice(prefix.length);
-        const next = rest.indexOf('/');
-        if (next < 0)
-          files.push(path);
-        else
-          childFolders.add(prefix + rest.slice(0, next));
-      }
-      const children = [...[...childFolders].sort().map(path => ({ path, kind: 'folder' as const })), ...files.sort().map(path => ({ path, kind: 'file' as const }))]
-        .filter(item => !partial || last(item.path).includes(partial))
-        .sort((left, right) => Number(last(right.path).startsWith(partial)) - Number(last(left.path).startsWith(partial)));
-      if (children.length)
-        return [...(directory && !partial ? [{ path: directory, kind: 'folder' as const, self: true }] : []), ...children].slice(0, maximumChildren);
-    }
-    const needle = query.toLowerCase();
-    const rank = (path: string): number => {
-      const lower = path.toLowerCase();
-      const name = last(path);
-      return lower === needle ? 0 : name.startsWith(needle) ? 1 : lower.startsWith(needle) ? 2 : name.includes(needle) ? 3 : lower.includes(needle) ? 4 : -1;
-    };
-    return [...[...folders].map(path => ({ path, kind: 'folder' as const })), ...paths.map(path => ({ path, kind: 'file' as const }))]
-      .map(item => ({ ...item, rank: rank(item.path) })).filter(item => item.rank >= 0)
-      .sort((left, right) => left.rank - right.rank || left.path.length - right.path.length || left.path.localeCompare(right.path))
-      .slice(0, maximumSuggestions).map(({ path, kind }) => ({ path, kind }));
+    return suggestMentions(index.sources.keys(), query, maximumChildren, maximumSuggestions);
   }
 
   async function model(chosen: WorkspaceProject, owner?: ProfileOwner) {

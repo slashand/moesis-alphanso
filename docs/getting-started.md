@@ -21,9 +21,9 @@ Nothing in this step needs an account, an agent or a connection.
 
 ## 3. Start local work
 
-In Marketplace version 26.1222.2, look for **What would you like to work on?** in the sidebar. You can start Free local work without signing in to Moesis. Your agent or provider may require its own account and charge for use.
+In version 26.1222.2, look for **What would you like to work on?** in the sidebar. You can start Free local work without signing in to Moesis. Your agent or provider may require its own account and charge for use.
 
-If you see **Use this project**, check the installed version in **Extensions → Moesis**. The [26.1219.3 source edition](../apps/vscode/README.md#your-free-project) uses an earlier account model.
+If you see **Use this project**, check the installed version in **Extensions → Moesis**. The older 26.1219.3 release used a single Free project. [Check for updates](installation.md#updates).
 
 ## 4. Choose who does the work
 

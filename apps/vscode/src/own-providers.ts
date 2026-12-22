@@ -600,7 +600,7 @@ export function ownProviders(context: vscode.ExtensionContext, store: {
         const ready = !needsKey(connection) || kept.has(nameOf(connection));
         return [{
           id: profile.id, label: profile.label, available: ready, mode: modeOf(profile),
-          detail: ready ? [provider.model, connection.label === profile.label ? undefined : connection.label, profile.purposes?.join(', ')].filter(Boolean).join(' · ') : `${provider.model} · Its key is missing. Add it under Providers.`
+          detail: ready ? [provider.model, connection.label === profile.label ? undefined : connection.label, profile.purposes?.join(', '), `Reasoning: ${profile.reasoning ?? 'model default'}`].filter(Boolean).join(' · ') : `${provider.model} · Its key is missing. Add it under Providers.`
         }];
       }).sort((left, right) => left.label.localeCompare(right.label));
     },
@@ -621,7 +621,7 @@ export function ownProviders(context: vscode.ExtensionContext, store: {
         const connection = provider && connectionFor(state, provider);
         const instructions = [profile.instructions, given[position]].filter(Boolean).join('\n\n') || undefined;
         return !connection ? [] : [{
-          label: profile.label, style: provider.adapter, endpoint: provider.endpoint, model: provider.model, instructions, maximumOutputTokens: profile.limits?.maximumOutputTokens, reasoning: profile.reasoning,
+          chosen: position === 0, label: profile.label, style: provider.adapter, endpoint: provider.endpoint, model: provider.model, instructions, maximumOutputTokens: profile.limits?.maximumOutputTokens, reasoning: profile.reasoning,
           silenceMs: profile.limits?.timeoutSeconds ? profile.limits.timeoutSeconds * 1000 : usualSilenceMs, key: () => keyFor(connection),
           ended: (problem: string | undefined) => void record(provider.id, problem ? 'failed' : 'passed', problem ?? answeredMessage).catch(() => undefined)
         }];

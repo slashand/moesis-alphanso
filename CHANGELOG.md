@@ -5,13 +5,13 @@ Changes that users notice, newest first. Moesis for VS Code is numbered by the d
 
 ## Moesis for VS Code
 
-### 26.1222.2, December 22, 2026 (Marketplace only)
+### 26.1222.2, December 22, 2026
 
 - Start Free local work with your own coding agent or provider without registering a Moesis account or choosing a single Free project.
 - Choose **+ → Import a reference** to attach a document or picture. Check what the composer will send before you submit the message.
 - Inspect request sizes and reported token usage under **Evidence → Context**.
 
-The [source edition](docs/build.md#scope) remains based on 26.1219.3. These Marketplace changes are not included in that checkout.
+The [source edition](docs/build.md#scope) includes the client modules for these changes. It is not a byte-for-byte copy of the Marketplace package.
 
 ### 26.1219.3, December 19, 2026
 

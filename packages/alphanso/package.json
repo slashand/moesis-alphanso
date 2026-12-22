@@ -35,6 +35,10 @@
       "types": "./dist/project-intelligence.d.ts",
       "default": "./dist/project-intelligence.js"
     },
+    "./project-mentions": {
+      "types": "./dist/project-mentions.d.ts",
+      "default": "./dist/project-mentions.js"
+    },
     "./project-workspace": {
       "types": "./dist/project-workspace.d.ts",
       "default": "./dist/project-workspace.js"

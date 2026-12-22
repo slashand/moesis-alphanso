@@ -216,10 +216,21 @@ div.free-project .button { justify-self: start; }
 .compose.disabled { opacity: .6; }
 .compose textarea { display: block; width: 100%; min-height: 44px; padding: 8px 4px 4px 10px; resize: none; border: 0; outline: 0; background: none; color: var(--vscode-input-foreground, var(--text)); line-height: 1.45; }
 .compose textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); }
+.compose textarea.suggested::placeholder { color: var(--muted); opacity: 1; }
 .compose > .mic { margin: 5px 5px 0 0; }
+.compose > #follow-up { grid-column: 1 / -1; justify-self: end; margin: 0 5px 3px; }
+.compose > #follow-up[hidden] { display: none; }
 .compose > .composer-attached { grid-column: 1 / -1; margin: 6px 6px 0; }
+.compose > .composer-files { grid-column: 1 / -1; margin: 6px 6px 0; }
+.compose > .composer-issues { grid-column: 1 / -1; --composer-inner-radius: calc(var(--radius) - 1px); }
 .compose-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px; padding: 0 5px 5px; }
 .compose-actions .send { margin-inline-start: auto; }
+.compose-block, .compose, .compose-actions, .compose textarea { min-width: 0; }
+.compose { container-type: inline-size; }
+.compose-actions { flex-wrap: wrap; }
+@container (max-width: 210px) {
+  .compose-actions :is(#composer-actions, #composer-permission) { display: none; }
+}
 .context-tool { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 3px; color: var(--muted); transition: background .12s ease; }
 .context-tool:hover:not(:disabled), .context-tool[aria-expanded="true"] { color: var(--strong); background: var(--hover); }
 .context-tool:disabled { opacity: .45; }
@@ -277,3 +288,11 @@ div.free-project .button { justify-self: start; }
 .resume-card { margin: 4px 0; padding: 10px; border-inline-start: 2px solid var(--vscode-textLink-foreground); background: var(--vscode-textBlockQuote-background); overflow-wrap: anywhere; }
 .resume-card p { margin: 6px 0; }
 .resume-check { color: var(--vscode-descriptionForeground); }
+.send[aria-busy="true"] > svg { display:none; }
+.send[aria-busy="true"]::after {
+  content:""; box-sizing:border-box; width:14px; height:14px; border:2px solid currentColor;
+  border-inline-end-color:transparent; border-radius:50%; animation:moesis-spin .8s linear infinite;
+}
+@keyframes moesis-spin { to { transform:rotate(1turn); } }
+@media (prefers-reduced-motion:reduce) { .send[aria-busy="true"]::after { animation:none; } }
+.handoff-draft { width:100%; max-width:100%; resize:vertical; background:var(--vscode-input-background); color:var(--vscode-input-foreground); }

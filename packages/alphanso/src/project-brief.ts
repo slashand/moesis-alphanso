@@ -1,3 +1,4 @@
+import { releaseEvidence } from './release-evidence.js';
 import { createHash } from 'node:crypto';
 import { projectComponents, projectOwners } from './ownership.js';
 import type { OwnerRule } from './ownership.js';
@@ -8,6 +9,7 @@ import type { ProjectRelationship } from './project-relationships.js';
 
 /** Where to look for a question, in as few bytes as an agent needs to open the right file. */
 export type BriefFile = Readonly<{
+  reason?: string;
   path: string;
   /** Declarations that match, or the first ones of the file, as `name@line`. */
   at?: readonly string[];
@@ -29,7 +31,9 @@ export type ProjectBrief = Readonly<{
   results: readonly BriefFile[];
   /** Further matches were left out. */
   more?: true;
-  note: string
+  note: string;
+  comparison?: string;
+  next?: string
 }> | Readonly<{
   version: string;
   tag: string;
@@ -194,7 +198,8 @@ export function projectKnowledge(index: ProjectIndex, rules: readonly OwnerRule[
     if (known && answers.get(key) === known)
       return { version, tag: known, unchanged: true };
     const words: string[] = query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
-    const found = projectContext(index, query, limit, rules).results.map(item => item.path);
+    const evidence = projectContext(index, query, limit, rules).results;
+    const found = evidence.map(item => item.path);
     if (expand) {
       const near = related.filter(group => group.some(word => words.includes(word))).flat();
       if (near.length)
@@ -204,9 +209,13 @@ export function projectKnowledge(index: ProjectIndex, rules: readonly OwnerRule[
     const most = expand ? Math.min(20, limit * 2) : limit;
     const results: BriefFile[] = [];
     const answer = { version, partial: index.partial, files: index.sources.size, results, note: 'Static references from saved files. A test that reaches a file does not show that it covers it.' };
+    const release = releaseEvidence(index, query);
     const room = budget - 64;
+    if (release && sizeOf({ ...answer, comparison: release.comparison, next: release.next }) <= room - 650)
+      Object.assign(answer, { comparison: release.comparison, next: release.next });
     for (const [position, path] of ranked.slice(0, most).entries()) {
-      const full = describe(path, words, position < 2);
+      const match = evidence.find(item => item.path === path);
+      const full = { ...describe(path, words, position < 2), ...(match?.reason ? { reason: match.reason + ' at line ' + match.line } : {}) };
       const { via: _via, ...shorter } = full;
       const { at: _at, ...shortest } = shorter;
       const fitting = [full, shorter, shortest].find(item => sizeOf({ ...answer, results: [...results, item] }) <= room);

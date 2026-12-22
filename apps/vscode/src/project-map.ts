@@ -169,7 +169,7 @@ export function registerProjectMaps(context: vscode.ExtensionContext, service: P
     /** Saves the map of an open project. Its files have no public address, so the map only names them. */
     async save(project: WorkspaceProject): Promise<string | undefined> {
       const facts = await wiki.facts(project);
-      return saveMap(extension, { name: project.name, pictures: pictures(), stamp: `Saved state ${facts.version.slice(0, 10)}, read on ${day()}`, atlas: await projectAtlas(project, await service.index(project)), about: projectWikiDocument(facts) });
+      return saveMap(extension, { name: project.name, pictures: pictures(), stamp: `Saved state ${facts.version.slice(0, 10)}, read on ${day()}`, atlas: await projectAtlas(project, await service.index(project), pictures()), about: projectWikiDocument(facts) });
     }
   };
 }

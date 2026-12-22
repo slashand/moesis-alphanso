@@ -13,7 +13,7 @@ Moesis is a VS Code extension for reviewing work by developers and coding agents
 | If you want to | Start here |
 | --- | --- |
 | Use Moesis | Install the extension in VS Code 1.121 or later. Marketplace release **26.1222.2** supports local work with your own agent or provider without a Moesis account. Your agent or provider may require sign-in and charge for use. |
-| Review the source | This repository contains a separate **26.1219.3** source snapshot. Its sign-in and Free project rules differ. See the [source edition](#source-edition) and [ownership terms](LICENSE.txt). |
+| Review the source | This repository contains the **26.1222.2** source edition. See [what the build includes](docs/build.md#scope) and the [ownership terms](LICENSE.txt). |
 
 ## Try it in a project you know
 
@@ -34,9 +34,9 @@ That December 2026 investigation covered 24 selected source files and used contr
 
 ## Source edition
 
-This snapshot is based on **26.1219.3**. You can explore the map without signing in, but starting new work requires a Moesis account. The Free plan in this snapshot is limited to [one active project](apps/vscode/README.md#your-free-project). To work locally with your own agent or provider without a Moesis account, use Marketplace release **26.1222.2**. Building this snapshot will not reproduce that release.
+This source edition is based on **26.1222.2**. Free local work is available in every trusted project without a Moesis account. Sign in for account-connected features. This checkout includes the client code, not the hosted services or the Marketplace packaging tools.
 
-The source edition includes the compact composer, workflow prerequisites and editable follow-up suggestions. Automatic Alphanso context starts on for every plan and respects a saved **Off** preference. Alphanso is included with Moesis and can be built independently by authorized developers.
+Both composers support file references and local picture analysis. Open **Evidence → Context** to inspect a direct request. Automatic Alphanso context starts on for every plan and respects a saved **Off** preference. Authorized developers can build Alphanso independently.
 
 [Source layout and build instructions](docs/build.md) · [Release notes](CHANGELOG.md) · [Documentation](docs/README.md) · [Roadmap](ROADMAP.md)
 

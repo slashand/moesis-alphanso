@@ -63,11 +63,12 @@ export const ownProfileId = (profile: string) => `saved.${profile}`;
  * Moesis starts the agent's program and talks to it. It never reads the agent's sign-in, keys or settings, chooses no
  * model and adds nothing to a message.
  */
-export function codingAgents(context: vscode.ExtensionContext, home: Pick<ClientHome, 'log' | 'readSettings' | 'updateSettings'>, tools: (root: string) => Promise<AgentToolServer | undefined>, models: OwnModels) {
+export function codingAgents(context: vscode.ExtensionContext, home: Pick<ClientHome, 'log' | 'readSettings' | 'updateSettings'>, tools: (root: string) => Promise<AgentToolServer | undefined>, models: OwnModels, scope: () => string) {
   const changed = new vscode.EventEmitter<void>();
   const connections = new Map<string, Promise<Connected>>();
   const conversations = new Map<string, Promise<Open>>();
   /** The conversations of `conversations` that are open already. */
+  const status = new Map<string, 'Authentication required' | 'Ready' | 'Unavailable'>();
   const ready = new Map<string, Open>();
   let disposed = false;
 
@@ -93,12 +94,12 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
       const own = await models.find(id.slice(ownProfileId('').length));
       if (!own)
         throw new AgentFailure('missing', 'That profile was removed or turned off. Choose another one.');
-      return { id, label: own.label, key: JSON.stringify([id, root]), connect: async () => models.connect(own, root, client) };
+      return { id, label: own.label, key: JSON.stringify([scope(), id, root, providerRevision, own.mode, own.detail]), connect: async () => models.connect(own, root, client) };
     }
     const agent = await find(id);
     if (!agent)
       throw new AgentFailure('missing', 'That agent is not on this computer any more. Choose another one.');
-    return { id, label: agent.label, key: JSON.stringify([agent.protocol, agent.command, agent.args, root]), connect: () => connectAgent(agent, root, client) };
+    return { id, label: agent.label, key: JSON.stringify([scope(), agent.protocol, agent.command, agent.args, root]), connect: () => connectAgent(agent, root, client) };
   }
 
   function connect({ connect: start, key }: Reachable): Promise<Connected> {
@@ -149,6 +150,9 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
     }
   }
 
+  let providerRevision = 0;
+  context.subscriptions.push(models.changed(() => { providerRevision++; }));
+
   const timer = setInterval(() => void tidy(), 5 * 60_000);
   context.subscriptions.push(changed, {
     dispose() {
@@ -174,6 +178,7 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
           throw new Error('You have 20 agents of your own. Remove one first.');
         current.agents.splice(position < 0 ? current.agents.length : position, position < 0 ? 0 : 1, agent);
       });
+      status.delete(id);
       home.log('agent.saved', { protocol });
       changed.fire();
       return id;
@@ -181,14 +186,22 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
     /** The agents that are here now, by name. */
     async list(): Promise<AgentView[]> {
       return (await definitions()).map(({ added, agent }) => ({
-        id: agent.id, label: agent.label, added, command: agent.command, detail: added ? [agent.command, ...agent.args].join(' ') : 'Found on this computer'
+        id: agent.id, label: agent.label, added, command: agent.command, detail: status.get(agent.id) ?? (added ? 'Configured · Authentication unconfirmed' : 'Installed · Authentication unconfirmed')
       }));
+    },
+    /** Only a real session outcome changes the discovery label. Never probe credentials or send a test prompt. */
+    outcome(id: string, outcome: string) {
+      if (outcome === 'completed' || outcome === 'sign-in') {
+        status.set(id, outcome === 'completed' ? 'Ready' : 'Authentication required');
+        changed.fire();
+      }
     },
     find,
     async remove(id: string): Promise<void> {
       await home.updateSettings(current => {
         current.agents = current.agents.filter(item => item.id !== id);
       });
+      status.delete(id);
       changed.fire();
     },
     /** Names of the agents that Moesis can find by itself, whether they are here or not. */
@@ -237,10 +250,14 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
               changed.fire();
             conversation.listener?.event(event);
           },
+          drain: () => conversation.listener?.drain?.() ?? Promise.resolve(undefined),
           request: request => conversation.listener?.request(request) ?? Promise.resolve(undefined)
         };
         const conversation: Open = {
-          agent, connection, key: partner.key, tools: Boolean(server), used: Date.now(), listener: undefined, session: undefined as unknown as AgentSession,
+          agent, connection, key: partner.key,
+          get tools() {
+            return this.session?.projectTools ?? Boolean(server);
+          }, used: Date.now(), listener: undefined, session: undefined as unknown as AgentSession,
           view() {
             const { mode, model, modes, permission } = this.session;
             return { agent: agent.id, version: connection.link.agent.version, mode, model, modes, permission };
@@ -256,7 +273,9 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
         if (name)
           ready.set(name, conversation);
         changed.fire();
-      }, () => {
+      }, error => {
+        status.set(agentId, error instanceof AgentFailure && error.reason === 'sign-in' ? 'Authentication required' : 'Unavailable');
+        changed.fire();
         if (conversations.get(key) === opening)
           conversations.delete(key);
       });

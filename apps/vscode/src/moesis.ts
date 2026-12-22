@@ -25,6 +25,7 @@ import { captureSourceControlObjective, sourceControlObjectiveView, sourceContro
 import { deploymentContractUnresolved } from './deployment-contract.js';
 import { codeGraph } from './code-graph.js';
 import { projectIntelligence } from './project-intelligence.js';
+import { editorAccess } from './editor-access.js';
 import { accountService } from './account.js';
 import { registerGuide } from './guide.js';
 import { registerProjectBuilder } from './project-builder.js';
@@ -77,6 +78,10 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
   const intelligence = projectIntelligence(context);
   const workbenchAccount = accountService(context, query => guide.follow(query));
   const work = projectWork(context, workbenchAccount);
+  const access = () => editorAccess(workbenchAccount.current());
+  const visibility = () => void vscode.commands.executeCommand('setContext', 'moesis.costAnalysis', access().costs);
+  context.subscriptions.push(workbenchAccount.changed(visibility));
+  visibility();
   const graph = codeGraph(context, async uri => {
     const project = await work.projectOf(uri);
     if (project)
@@ -572,7 +577,8 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
   const skills = engineeringSkills(context, () => providers.profiles());
   const providers = ownProviders(context, { read: () => store.read(), transact }, skills);
   const models = ownModels(context, providers, projectService);
-  const composer = composerService(context, projectService, { tools: tools.server, team: team.profiles, models });
+  const scope = () => activityScope(vscode.env.machineId, workbenchAccount.current());
+  const composer = composerService(context, projectService, { scope, tools: tools.server, team: async () => access().teams ? team.profiles() : [], models });
   composing = composer;
   projectPolicy = async () => {
     const chosen = await projectService.project();
@@ -589,7 +595,6 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
   // The engineering page registers below; until then the project page shows no handoff.
   let handoffs: HandoffLine | undefined;
   let savedAnswers: SavedAnswerStore | undefined;
-  const scope = () => activityScope(vscode.env.machineId, workbenchAccount.current());
   const projectWorkspace = registerProjectWorkspace(context, projectService, composer, workbenchAccount.managed, shared, work, {
     scope, workflow: project => plans?.workflow(project),
     handoffs: () => handoffs, intelligence: facts, pictures: workbenchAccount.pictures, plan: workbenchAccount.current, viewAs: workbenchAccount.viewAs,
