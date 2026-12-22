@@ -1,0 +1,96 @@
+name: 'Accessibility'
+description: 'A barrier with the keyboard, a screen reader, zoom, contrast or a theme.'
+title: 'Accessibility: '
+labels: ['type: accessibility', 'status: needs-triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. **Treat this issue as public.** Remove account details, keys and tokens, private code and private paths before you submit.
+        For a vulnerability use the [private route](https://github.com/slashand/moesis-alphanso/security/policy). For your account, plan or an invoice use [private support](https://github.com/slashand/moesis-alphanso/blob/main/SUPPORT.md).
+  - type: dropdown
+    id: product
+    attributes:
+      label: 'Product'
+      options:
+        - 'Moesis'
+        - 'Alphanso'
+        - 'Both, or not sure'
+    validations:
+      required: true
+  - type: input
+    id: control
+    attributes:
+      label: 'The control or view'
+      placeholder: 'The Send button of the box, the Impact view, ...'
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 'Kind of barrier'
+      options:
+        - 'Keyboard: cannot reach or operate'
+        - 'Focus is lost or not visible'
+        - 'Screen reader: not announced or announced wrongly'
+        - 'Zoom or text size: content is cut off or overlaps'
+        - 'Contrast or color'
+        - 'A theme: light, dark or high contrast'
+        - 'Motion or animation'
+        - 'Other'
+    validations:
+      required: true
+  - type: textarea
+    id: sequence
+    attributes:
+      label: 'Keys or steps'
+      description: 'The keys you pressed or the steps you took, and where it stopped.'
+    validations:
+      required: true
+  - type: textarea
+    id: barrier
+    attributes:
+      label: 'The barrier'
+      description: 'What you could not do or perceive, and what you expected.'
+    validations:
+      required: true
+  - type: input
+    id: assistive
+    attributes:
+      label: 'Assistive technology, theme and zoom level'
+      placeholder: 'The screen reader and its version, the theme, 200 %'
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: 'Version'
+      description: 'In VS Code, open Extensions and choose Moesis. The version stands beside the name.'
+      placeholder: '26.1218.11'
+    validations:
+      required: true
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: 'Operating system'
+      options:
+        - 'Windows'
+        - 'macOS'
+        - 'Linux'
+        - 'Other'
+    validations:
+      required: true
+  - type: input
+    id: editor
+    attributes:
+      label: 'VS Code version, and the coding agent or integration if one is part of it'
+      placeholder: 'VS Code 1.121, with the name and version of the agent'
+    validations:
+      required: true
+  - type: checkboxes
+    id: public
+    attributes:
+      label: 'Before you submit'
+      options:
+        - label: I removed account details, keys, private code and private paths, and this is not a vulnerability report.
+          required: true

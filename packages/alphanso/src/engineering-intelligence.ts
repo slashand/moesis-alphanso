@@ -1,0 +1,25 @@
+/** Portable evidence assessment and deterministic coordination for engineering hosts. */
+export { assessCorrectionKnowledge } from './domains/correction-knowledge/index.js';
+export { planEngineeringContinuation } from './domains/engineering-plan/continuation.js';
+export type { EngineeringAssignmentGuard } from './domains/engineering-plan/continuation.js';
+export { compareEngineeringAssessments } from './domains/engineering-plan/history.js';
+export { assessEngineeringPlan } from './domains/engineering-plan/index.js';
+export type { EngineeringEntity, EngineeringFact, EngineeringObjective, EngineeringObservation, EngineeringPlanInput, EngineeringRequirement, EngineeringValue } from './domains/engineering-plan/index.js';
+export { planImpactVerification } from './domains/impact/index.js';
+export type { ImpactGraph, ImpactVerificationPlan } from './domains/impact/index.js';
+export { reviewInfrastructureResources } from './domains/infrastructure/index.js';
+export { compareOperationalReleases } from './domains/infrastructure/distributed.js';
+export type { ReleaseObservation } from './domains/infrastructure/distributed.js';
+export type { InfrastructureResource } from './domains/infrastructure/index.js';
+export { reconcileOperationalListener, resourceRunway } from './domains/infrastructure/operational.js';
+export type { OperationalEnvironment, OperationalListener, OperationalListenerAdapter, OperationalListenerObservation, OperationalSample } from './domains/infrastructure/operational.js';
+export { planOperationalReview } from './domains/infrastructure/review.js';
+export type { OperationalReviewStrategy } from './domains/infrastructure/review.js';
+export { assessInvestigation } from './domains/investigation/index.js';
+export type { InvestigationAnchor, InvestigationInput, InvestigationResult } from './domains/investigation/index.js';
+export { AssignmentCoordinator, planParallelAssignments } from './domains/scheduling/index.js';
+export type { AssignmentCoordinatorReport, ParallelAssignmentInput } from './domains/scheduling/index.js';
+export { signClaimRequest, verifyClaimRequest } from './domains/scheduling/coordinated-signature.js';
+export { executionKeyIdentity, executionRequestIdentity, signExecutionReceipt, signExecutionRequest, verifyExecutionReceipt, verifyExecutionRequest } from './domains/scheduling/signed-execution.js';
+export type { ExecutionReceipt, ExecutionRequest, SignedExecutionRecord } from './domains/scheduling/signed-execution.js';
+export { registeredVerificationCommand } from './verification-queue.js';

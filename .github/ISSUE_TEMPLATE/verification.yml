@@ -1,0 +1,96 @@
+name: 'Verification result'
+description: 'A report on what a change reached, or on what is verified, seems wrong.'
+title: 'Verification: '
+labels: ['type: bug', 'area: verification', 'status: needs-triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. **Treat this issue as public.** Remove account details, keys and tokens, private code and private paths before you submit.
+        For a vulnerability use the [private route](https://github.com/slashand/moesis-alphanso/security/policy). For your account, plan or an invoice use [private support](https://github.com/slashand/moesis-alphanso/blob/main/SUPPORT.md).
+  - type: dropdown
+    id: product
+    attributes:
+      label: 'Product'
+      options:
+        - 'Moesis'
+        - 'Alphanso'
+        - 'Both, or not sure'
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: 'What changed'
+      description: 'The kind of change and the files or areas it touched. No private code is needed.'
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: 'Which checks were selected or ran'
+      placeholder: 'Moesis proposed the cart test. I approved it once. It passed before my edit and did not run afterward.'
+      description: 'The checks Moesis proposed, the ones you approved and their results.'
+    validations:
+      required: true
+  - type: textarea
+    id: evidence-reuse
+    attributes:
+      label: 'Evidence that was reused or set aside'
+      description: 'An earlier result that still counted although it should not, or one that was set aside although nothing it covers changed.'
+    validations:
+      required: false
+  - type: textarea
+    id: affected
+    attributes:
+      label: 'The projects or parts you expected to be affected'
+      description: 'And the ones the report named instead.'
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 'Why the result seems wrong'
+      description: 'What you know about the project that the report contradicts.'
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 'Version'
+      description: 'In VS Code, open Extensions and choose Moesis. The version stands beside the name.'
+      placeholder: '26.1218.11'
+    validations:
+      required: true
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: 'Operating system'
+      options:
+        - 'Windows'
+        - 'macOS'
+        - 'Linux'
+        - 'Other'
+    validations:
+      required: true
+  - type: input
+    id: editor
+    attributes:
+      label: 'VS Code version, and the coding agent or integration if one is part of it'
+      placeholder: 'VS Code 1.121, with the name and version of the agent'
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 'Evidence (optional)'
+      description: 'A short excerpt, a picture or a small example, with private details removed. Please do not attach a full diagnostic archive.'
+    validations:
+      required: false
+  - type: checkboxes
+    id: public
+    attributes:
+      label: 'Before you submit'
+      options:
+        - label: I removed account details, keys, private code and private paths, and this is not a vulnerability report.
+          required: true

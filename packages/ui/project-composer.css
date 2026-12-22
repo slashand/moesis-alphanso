@@ -1,0 +1,44 @@
+/* The menus and the attached file of both project inputs. Colours come from the page, so each keeps its own ground. */
+.composer-menu {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  overflow: hidden;
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-menu-border, var(--field-border)));
+  border-radius: 3px;
+  background: var(--popover, var(--menu, var(--vscode-menu-background, #1f1f1f)));
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+}
+.composer-rows { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.composer-search { flex: none; box-sizing: border-box; width: 100%; padding: 5px 8px; border: 1px solid var(--field-border); border-radius: 3px; background: var(--vscode-input-background, transparent); color: var(--vscode-input-foreground, var(--text)); font: inherit; }
+.composer-search:focus { outline: none; border-color: var(--vscode-focusBorder, var(--text)); }
+.composer-row { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; padding: 5px 8px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.composer-row:hover:not(:disabled), .composer-row:focus-visible { background: var(--vscode-list-hoverBackground, rgba(127, 127, 127, .18)); }
+.composer-row:focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: -1px; }
+.composer-row.active { background: var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, .35)); color: var(--vscode-list-activeSelectionForeground, inherit); }
+.composer-row.active .composer-detail { color: inherit; opacity: .8; }
+.composer-row:disabled { opacity: .5; cursor: default; }
+.composer-group + .composer-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--field-border); }
+.composer-heading { padding: 3px 8px; color: var(--muted); font-size: .85em; }
+.composer-words { display: grid; flex: 1 1 auto; min-width: 0; }
+.composer-menu.file .composer-words { display: flex; align-items: baseline; gap: 8px; }
+.composer-menu.file .composer-words > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-menu.file .composer-name { flex: 0 1 auto; max-width: 70%; }
+.composer-menu.file .composer-detail { flex: 1 1 0; }
+.composer-detail { color: var(--muted); font-size: .88em; overflow-wrap: anywhere; }
+.composer-glyph { flex: none; }
+.composer-glyph path { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.composer-status { margin: 0; padding: 3px 8px; color: var(--muted); font-size: .9em; }
+.composer-status:empty { display: none; }
+.composer-attached { display: flex; align-items: center; gap: 6px; justify-self: start; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 2px 3px 2px 7px; border: 1px solid var(--field-border); border-radius: 3px; font-size: .9em; }
+.composer-attached[hidden] { display: none; }
+.composer-attached .composer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-remove { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; cursor: pointer; }
+.composer-remove:hover { background: var(--vscode-list-hoverBackground, rgba(127, 127, 127, .18)); }
+.composer-remove:focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: -1px; }
+body.vscode-high-contrast .composer-row.active, body.vscode-high-contrast-light .composer-row.active { outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, currentColor)); outline-offset: -1px; }

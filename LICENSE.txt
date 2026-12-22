@@ -1,0 +1,45 @@
+MOESIS AND ALPHANSO
+Ownership and scope of terms
+
+Copyright (c) 2026 Slashand LLC. All rights reserved.
+
+Moesis and Alphanso are commercial products of Slashand LLC. This file states
+who owns the material in this repository and which terms apply to what. It is
+a notice. It grants no license.
+
+1. The source in this repository
+
+The source code, documentation and assets in this repository are provided
+for review. They are not open source. Slashand LLC grants no right
+to use, copy, modify, distribute, host, sell or sublicense them, or to make
+products derived from them.
+
+GitHub's Terms of Service let GitHub users view and fork public repositories
+on GitHub. That permission comes from GitHub's terms and reaches no further.
+
+2. The software you install
+
+Moesis and Alphanso as distributed by Slashand LLC, for example the Moesis
+extension for Visual Studio Code, are licensed under the Slashand LLC Moesis
+and Alphanso Software License Agreement. Its text is in
+apps/vscode/LICENSE.txt and comes with the extension. That agreement covers
+the distributed software and its Free and paid use. It does not license the
+source in this repository.
+
+3. Components of other authors
+
+Components of other authors keep their own licenses, which control for the
+components they cover. See THIRD_PARTY_NOTICES.md.
+
+4. Names and marks
+
+Moesis, Alphanso, Slashand and their logos are marks of Slashand LLC. This
+notice gives no right to use them.
+
+5. Feedback and contributions
+
+Reports and ideas are welcome. Source code contributions are by invitation
+only and need written contribution terms agreed with Slashand LLC before any
+work begins. See CONTRIBUTING.md.
+
+Questions: support@slashand.com

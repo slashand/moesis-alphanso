@@ -1,0 +1,47 @@
+{
+  "name": "@moesis/alphanso",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Project intelligence, evidence and verification for software work.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24.16.0"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/slashand/moesis-alphanso.git",
+    "directory": "packages/alphanso"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./project-intelligence": {
+      "types": "./dist/project-intelligence.d.ts",
+      "default": "./dist/project-intelligence.js"
+    },
+    "./project-workspace": {
+      "types": "./dist/project-workspace.d.ts",
+      "default": "./dist/project-workspace.js"
+    },
+    "./engineering-intelligence": {
+      "types": "./dist/engineering-intelligence.d.ts",
+      "default": "./dist/engineering-intelligence.js"
+    }
+  }
+}

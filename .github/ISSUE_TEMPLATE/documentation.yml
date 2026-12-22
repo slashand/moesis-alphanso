@@ -1,0 +1,55 @@
+name: 'Documentation'
+description: 'A page is wrong, unclear or missing.'
+title: 'Docs: '
+labels: ['type: documentation', 'status: needs-triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. **Treat this issue as public.** Remove account details, keys and tokens, private code and private paths before you submit.
+        For a vulnerability use the [private route](https://github.com/slashand/moesis-alphanso/security/policy). For your account, plan or an invoice use [private support](https://github.com/slashand/moesis-alphanso/blob/main/SUPPORT.md).
+  - type: dropdown
+    id: place
+    attributes:
+      label: 'Where is it?'
+      options:
+        - 'This repository'
+        - 'The guide inside the extension'
+        - 'moesis.dev'
+        - 'alphanso.dev'
+        - 'The Marketplace page'
+        - 'Somewhere else'
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: 'Page or section'
+      placeholder: 'A link, or the title of the page and the heading'
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 'What is wrong or missing'
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 'What you were trying to do'
+    validations:
+      required: false
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 'Suggested wording (optional)'
+    validations:
+      required: false
+  - type: checkboxes
+    id: public
+    attributes:
+      label: 'Before you submit'
+      options:
+        - label: I removed account details, keys, private code and private paths, and this is not a vulnerability report.
+          required: true

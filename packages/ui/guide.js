@@ -1,0 +1,160 @@
+// The guide inside the editor. The pages were written and checked with the website, and nothing here loads from a network.
+(() => {
+  'use strict';
+  const vscode = acquireVsCodeApi();
+  const app = document.getElementById('app');
+  const { images, logo } = app.dataset;
+  const { svg } = window.moesisIcons;
+  let pages = [];
+  let site = '';
+  let place = { page: 'index' };
+  let found = -1;
+
+  const escape = value => String(value).replace(/[&<>"']/g, sign => `&#${sign.charCodeAt(0)};`);
+  const pageOf = slug => pages.find(item => item.slug === slug);
+
+  /** Pages and sections that hold every word, titles before mentions. */
+  function search(text) {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const phrase = words.join(' ');
+    const rank = (name, body) => {
+      const title = name.toLowerCase();
+      const all = `${title} ${body.toLowerCase()}`;
+      return !words.every(word => all.includes(word)) ? 0 : title === phrase ? 5 : title.startsWith(phrase) ? 4 : words.every(word => title.includes(word)) ? 3 : 1;
+    };
+    return pages.flatMap(page => [
+      { page: page.slug, title: page.title, where: page.section, rank: rank(`${page.title}`, `${page.label} ${page.description}`) },
+      ...page.headings.map(item => ({ page: page.slug, section: item.id, title: item.text, where: page.title, rank: rank(item.text, item.body) }))
+    ]).filter(item => item.rank).sort((left, right) => right.rank - left.rank).slice(0, 12);
+  }
+
+  function rail() {
+    const sections = [...new Set(pages.map(item => item.section))];
+    return sections.map(section => `<section><h2>${escape(section)}</h2>${pages.filter(item => item.section === section).map(item =>
+      `<a href="#${item.slug}" data-page="${item.slug}"${item.slug === place.page ? ' aria-current="page"' : ''}>${escape(item.label)}</a>`).join('')}</section>`).join('');
+  }
+
+  function draw() {
+    const page = pageOf(place.page);
+    const at = pages.indexOf(page);
+    const step = (item, label, name) => item ? `<a class="${name}" href="#${item.slug}" data-page="${item.slug}"><small>${label}</small>${escape(item.title)}</a>` : '<span></span>';
+    app.innerHTML = `<header class="bar"><img src="${logo}" alt="" width="22" height="22"><h1>Moesis Guide</h1>
+        <div class="search"><input type="search" id="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results"><ul id="results" role="listbox" hidden></ul></div>
+        <a class="site" href="${site}/docs${page.slug === 'index' ? '' : `/${page.slug}`}">Open on the website</a></header>
+      <nav class="rail" aria-label="Guide">${rail()}</nav>
+      <main tabindex="-1"><article><p class="where">${escape(page.section)}</p><h1>${escape(page.title)}</h1><p class="lead">${escape(page.description)}</p>${page.html}
+        <nav class="steps" aria-label="Previous and next">${step(pages[at - 1], 'Previous', 'previous')}${step(pages[at + 1], 'Next', 'next')}</nav></article>
+        <aside aria-label="On this page"><h2>On this page</h2>${page.headings.filter(item => item.level === 2).map(item => `<a href="#${page.slug}/${item.id}" data-page="${page.slug}" data-section="${item.id}">${escape(item.text)}</a>`).join('')}</aside></main>`;
+    for (const image of app.querySelectorAll('article img[data-image]')) {
+      image.src = `${images}/${image.dataset.image}`;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'picture';
+      button.title = 'Open the picture in its own tab';
+      button.dataset.name = image.dataset.image;
+      image.replaceWith(button);
+      button.append(image);
+    }
+    for (const heading of app.querySelectorAll('article h2[id], article h3[id]')) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ask';
+      button.dataset.ask = heading.id;
+      button.title = 'Put this section into a new objective. Nothing is sent until you press Enter.';
+      button.textContent = 'Ask about this';
+      heading.append(button);
+    }
+    app.querySelector('.rail [aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function go(next, focus = true) {
+    const moved = next.page !== place.page || !app.querySelector('article');
+    place = pageOf(next.page) ? next : { page: 'index' };
+    vscode.setState(place);
+    vscode.postMessage({ type: 'at', ...place });
+    if (moved)
+      draw();
+    const main = app.querySelector('main');
+    const target = place.section && document.getElementById(place.section);
+    if (target)
+      target.scrollIntoView({ block: 'start' });
+    else
+      main.scrollTop = 0;
+    if (focus)
+      main.focus({ preventScroll: true });
+    mark();
+  }
+
+  /** The outline follows the section that is being read. */
+  function mark() {
+    const main = app.querySelector('main');
+    const headings = [...app.querySelectorAll('article > h2[id]')];
+    const current = headings.filter(item => item.getBoundingClientRect().top < main.getBoundingClientRect().top + 90).at(-1) ?? headings[0];
+    for (const link of app.querySelectorAll('aside a'))
+      link.toggleAttribute('data-current', link.dataset.section === current?.id);
+  }
+
+  function results(field) {
+    const list = document.getElementById('results');
+    const items = field.value.trim().length > 1 ? search(field.value) : [];
+    found = Math.min(found, items.length - 1);
+    list.hidden = field.value.trim().length < 2;
+    field.setAttribute('aria-expanded', String(!list.hidden));
+    list.innerHTML = items.length ? items.map((item, index) => `<li role="option" id="result-${index}" aria-selected="${index === found}" data-page="${item.page}"${item.section ? ` data-section="${item.section}"` : ''}><strong>${escape(item.title)}</strong><small>${escape(item.where)}</small></li>`).join('')
+      : '<li class="none">Nothing in the guide matches these words.</li>';
+    if (found >= 0)
+      field.setAttribute('aria-activedescendant', `result-${found}`);
+    else
+      field.removeAttribute('aria-activedescendant');
+  }
+
+  app.addEventListener('input', event => {
+    if (event.target.id === 'search') {
+      found = 0;
+      results(event.target);
+    }
+  });
+  app.addEventListener('keydown', event => {
+    if (event.target.id !== 'search')
+      return;
+    const list = document.getElementById('results');
+    const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (move) {
+      event.preventDefault();
+      const count = list.querySelectorAll('[role="option"]').length;
+      found = count ? (found + move + count) % count : -1;
+      results(event.target);
+    } else if (event.key === 'Enter')
+      list.querySelector('[aria-selected="true"]')?.click();
+    else if (event.key === 'Escape') {
+      event.target.value = '';
+      results(event.target);
+    }
+  });
+  app.addEventListener('click', event => {
+    const target = event.target.closest('[data-page], [data-name], [data-ask]');
+    if (!target) {
+      const list = document.getElementById('results');
+      if (list && event.target.id !== 'search')
+        list.hidden = true;
+      return;
+    }
+    event.preventDefault();
+    if (target.dataset.name)
+      vscode.postMessage({ type: 'image', name: target.dataset.name });
+    else if (target.dataset.ask)
+      vscode.postMessage({ type: 'ask', page: place.page, section: target.dataset.ask });
+    else
+      go({ page: target.dataset.page, ...target.dataset.section ? { section: target.dataset.section } : {} });
+  });
+  document.addEventListener('scroll', event => event.target.tagName === 'MAIN' && mark(), true);
+
+  window.addEventListener('message', ({ data }) => {
+    if (data?.type === 'guide') {
+      ({ pages, site } = data);
+      go(data.place, false);
+    } else if (data?.type === 'go')
+      go(data.place);
+  });
+  vscode.postMessage({ type: 'ready' });
+})();

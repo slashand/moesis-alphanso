@@ -1,0 +1,23 @@
+{
+  "name": "moesis-alphanso",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.24.0",
+  "license": "UNLICENSED",
+  "workspaces": [
+    "packages/*",
+    "apps/vscode"
+  ],
+  "engines": {
+    "node": ">=24.16.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @moesis/alphanso run build && pnpm --filter @moesis/moesis --filter @moesis/workspace --filter @moesis/protocol --filter @moesis/ui run build && pnpm --filter moesis run build",
+    "test": "node --test packages/alphanso/test/*.test.mjs tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/vscode": "1.120.0",
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,14 @@
+Moesis and Alphanso
+Copyright (c) 2026 Slashand LLC. All rights reserved.
+
+Moesis and Alphanso are commercial products of Slashand LLC.
+Website: https://moesis.dev and https://alphanso.dev
+
+This source is proprietary. See LICENSE.txt
+for the ownership notice and the scope of each set of terms.
+
+The distributed software is licensed under the Slashand LLC Moesis and
+Alphanso Software License Agreement (apps/vscode/LICENSE.txt).
+
+This product includes software of other authors. Their notices are listed in
+THIRD_PARTY_NOTICES.md and are kept with the components that carry them.

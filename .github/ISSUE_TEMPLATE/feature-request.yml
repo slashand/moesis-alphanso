@@ -1,0 +1,71 @@
+name: 'Feature request'
+description: 'A need that Moesis or Alphanso does not meet yet.'
+title: 'Request: '
+labels: ['type: feature', 'community: feedback', 'status: needs-triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. **Treat this issue as public.** Remove account details, keys and tokens, private code and private paths before you submit.
+        For a vulnerability use the [private route](https://github.com/slashand/moesis-alphanso/security/policy). For your account, plan or an invoice use [private support](https://github.com/slashand/moesis-alphanso/blob/main/SUPPORT.md).
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem. You do not need to design the solution. A request is read and answered; it is not a commitment to build it.
+  - type: dropdown
+    id: product
+    attributes:
+      label: 'Product'
+      options:
+        - 'Moesis'
+        - 'Alphanso'
+        - 'Both, or not sure'
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 'What problem are you solving?'
+      description: 'The situation and what you are trying to get done.'
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: 'How do you handle it now?'
+      placeholder: 'I open each caller on the map and look for a recorded check one file at a time.'
+      description: 'The tools and steps you use today, and where they fall short.'
+    validations:
+      required: true
+  - type: textarea
+    id: success
+    attributes:
+      label: 'What would success look like?'
+      description: 'What you could do, see or stop doing afterwards.'
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: 'How often does it happen?'
+      options:
+        - 'Several times a day'
+        - 'Daily'
+        - 'Weekly'
+        - 'Monthly or less'
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 'Anything else (optional)'
+      description: 'Size of the team or project, languages, the coding agent you use.'
+    validations:
+      required: false
+  - type: checkboxes
+    id: public
+    attributes:
+      label: 'Before you submit'
+      options:
+        - label: I removed account details, keys, private code and private paths, and this is not a vulnerability report.
+          required: true

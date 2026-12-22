@@ -1,0 +1,25 @@
+name: Repository files
+
+# Checks the pages and forms that visitors read first. It builds nothing, publishes nothing and needs no secret.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository-files-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check the public repository files
+        run: node scripts/check-public-repository.mjs

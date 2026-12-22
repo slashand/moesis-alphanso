@@ -1,0 +1,38 @@
+export function suiteHtml(cspSource: string, nonce: string, script: string, style: string, section: string,
+  brand?: {
+    moesisLogo: string;
+    alphansoLogo: string;
+    favicon: string
+  }, initialTaskId?: string): string {
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src ${cspSource}; script-src 'nonce-${nonce}'; img-src ${cspSource};">
+    <link rel="stylesheet" href="${style}">${brand ? `<link rel="icon" href="${brand.favicon}">` : ''}<title>Moesis</title></head>
+    <body data-section="${section}" data-active-page="${section}"${initialTaskId ? ` data-initial-task-id="${encodeURIComponent(initialTaskId)}"` : ''}><header><div class="product-brands">${brand ? `<span class="brand-surface"><img class="brand-logo" src="${brand.moesisLogo}" alt="Moesis"></span><span class="alphanso-brand" aria-label="Powered by Alphanso"><span class="brand-link" aria-hidden="true">↔</span><span class="brand-surface"><img class="brand-logo" src="${brand.alphansoLogo}" alt="Alphanso"></span></span>` : '<strong>Moesis</strong><span class="alphanso-brand">↔ Alphanso</span>'}</div><span id="connection">Connecting to local state…</span>
+    <button id="appearance" type="button" aria-label="Appearance: system" aria-haspopup="true" aria-expanded="false">◐</button>
+    <fieldset id="appearance-options" hidden><legend>Appearance</legend><label><input type="radio" name="appearance" value="system" checked>System / editor</label><label><input type="radio" name="appearance" value="light">Light</label><label><input type="radio" name="appearance" value="dark">Dark</label></fieldset></header>
+    <nav aria-label="Suite workspace"><button data-page="tasks" aria-current="page">Moesis</button><button data-page="tools">Tools & permissions</button><button data-page="activity">Activity</button></nav>
+    <p id="status" role="status" aria-live="polite"></p><main>
+    <section id="tasks"><div class="page-heading"><div><h1>Workspace</h1><p id="workspace-context">Explore the workspace or return to an objective.</p></div>
+    <div class="actions"><a class="review-action" href="command:moesis.openCodeGraph">Explore code</a><a class="compact-link" href="command:moesis.newTask">Review a source file</a></div></div>
+    <div class="workbench"><aside aria-label="Saved objectives"><h2>Objectives</h2><ul id="task-list"></ul></aside><article id="task-detail" aria-label="Objective details"><p>Select an objective to inspect its scope and evidence.</p></article></div>
+    <details class="disclosure"><summary>Compare Git revisions</summary><p>Pin a base revision and a change revision to review one file’s diff and retain evidence for that comparison.</p>
+    <div class="actions"><a class="compact-link" href="command:moesis.startSourceControlObjective">Choose revisions and file</a><a class="compact-link" href="command:moesis.refreshSourceControlObjective">Reopen a saved comparison</a></div></details>
+    <details><summary>Verification workers</summary>
+    <div class="worker-controls"><p id="worker-status" role="status">Verification workers stopped</p><label>Parallel checks<select id="worker-count"><option>1</option><option>2</option><option>3</option><option>4</option></select></label><button id="workers-start" type="button">Start verification workers</button><button id="workers-stop" type="button">Stop admission</button><p>Workers refresh compiler evidence within existing grants. Stopping admission lets checks already admitted finish; paused and cancelled tasks reject their evidence. Each objective shows eligibility and an explicit retry for an unchanged observation.</p><details><summary>Recent verification observations</summary><ul id="worker-recent"></ul><p>Check completion is an observation, not automatic acceptance. This bounded session history does not restore execution permission after reload.</p></details></div>
+    </details><details><summary>Advanced objective setup</summary><form id="objective-form"><label>Objective<textarea name="objective" required maxlength="4000" rows="3"></textarea></label>
+    <label>Policy<select name="policy"><option value="implement">Implement & verify</option><option value="plan">Plan only</option><option value="inspect">Explore</option><option value="review">Review</option></select></label>
+    <fieldset><legend>Required evidence</legend><label><input name="compiler" type="checkbox" checked>Compiler diagnostics</label><label><input name="tests" type="checkbox">Tests</label><label><input name="visual" type="checkbox">Visual / interaction</label></fieldset>
+    <label>Prerequisite objective<select name="prerequisite"><option value="">Independent task</option></select></label><p>Wait for this task's current declared acceptance before checks, edits or resource dispatch. Source changes invalidate dependent readiness. Each objective keeps its own permissions and evidence.</p>
+    <p id="source-scope"></p><p>Implementation grants native edits to the displayed source only. Network and program access stay denied. Git and publication are separate. General objectives require source review. Plan only accepts a saved plan.</p><button type="submit">Create objective</button></form></details>
+    <details><summary>Work packages</summary><p>Create up to four separately scoped tasks from a JSON proposal. Native controls bind each task to its source and policy, then review the complete package. Dependencies preserve separate acceptance, and grouping grants no further rights.</p><div class="actions"><button id="work-package-template" type="button">New package proposal</button><button id="work-package-review" type="button">Review package creation</button></div><p id="work-package-status" role="status" tabindex="-1">Edit the JSON proposal in the native editor, then review creation.</p></details>
+    </section>
+    <section id="tools" hidden><div class="page-heading"><div><h1>Tools &amp; permissions</h1><p>What Moesis can do here now, and where to change it.</p></div></div>
+    <div class="tool-grid">
+      <section class="tool-card" aria-labelledby="tool-problems-title"><h2 id="tool-problems-title">Problems in the active file</h2><div id="tool-problems"></div></section>
+      <section class="tool-card" aria-labelledby="tool-task-title"><h2 id="tool-task-title">File task permissions</h2><label for="permission-objective">Task</label><select id="permission-objective"></select><div id="tool-task"></div></section>
+      <section class="tool-card" aria-labelledby="tool-checks-title"><h2 id="tool-checks-title">Project checks</h2><div id="tool-checks"></div></section>
+      <section class="tool-card" aria-labelledby="tool-agents-title"><h2 id="tool-agents-title">Your coding agents</h2><div id="tool-agents"></div></section>
+    </div></section>
+    <section id="activity" hidden><div class="page-heading"><div><h1>Activity</h1><p>Review retained results by objective. Expand an event to see its evidence.</p></div></div><div id="activity-list"></div></section>
+    </main><dialog id="configuration-discard-dialog" aria-labelledby="configuration-discard-heading" aria-describedby="configuration-discard-detail"><h2 id="configuration-discard-heading">Discard local changes?</h2><p id="configuration-discard-detail"></p><div class="actions"><button id="configuration-discard-cancel" type="button" autofocus>Keep changes</button><button id="configuration-discard-confirm" type="button">Discard selected draft</button></div></dialog><script nonce="${nonce}" src="${script}"></script></body></html>`;
+}

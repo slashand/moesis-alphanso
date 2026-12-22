@@ -1,0 +1,9 @@
+node_modules/
+packages/*/dist/
+apps/vscode/out/
+apps/vscode/media/*.js
+apps/vscode/media/*.css
+apps/vscode/media/*.png
+apps/vscode/media/*.ico
+apps/vscode/media/*.ps1
+apps/vscode/media/vendor/

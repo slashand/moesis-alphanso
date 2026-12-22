@@ -1,0 +1,16 @@
+/* What may start in this project. It takes the editor's own colours, so it sits on every Moesis page alike. */
+.work-notice { --work-accent: #6aa7ff; --work-fill: #2f6fe0; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--work-accent) 40%, transparent); border-left-width: 3px; border-radius: 3px; background: color-mix(in srgb, var(--work-accent) 9%, transparent); container: work / inline-size; }
+body.vscode-light .work-notice, body.vscode-high-contrast-light .work-notice { --work-accent: #1c5cc9; --work-fill: #1f63d6; }
+.work-notice.asked { border-color: var(--work-accent); }
+.work-notice p, .work-notice ul { margin: 0; max-width: 78ch; overflow-wrap: anywhere; }
+.work-notice p + p { color: var(--vscode-descriptionForeground, inherit); }
+.work-notice ul { display: grid; gap: 4px; padding-left: 18px; list-style: disc; }
+.work-move { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--work-accent) 30%, transparent); }
+.work-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.work-button { flex: none; padding: 4px 11px; border: 1px solid color-mix(in srgb, currentColor 32%, transparent); border-radius: 3px; background: none; color: inherit; font: inherit; font-size: .94em; cursor: pointer; }
+.work-button:hover { border-color: var(--work-accent); }
+.work-button.primary { border-color: transparent; background: var(--work-fill); color: #ffffff; }
+.work-button.quiet { border-color: transparent; color: var(--work-accent); }
+.work-button:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--work-accent)); outline-offset: 1px; }
+body.vscode-high-contrast .work-button, body.vscode-high-contrast-light .work-button { border-color: var(--vscode-contrastBorder, currentColor); }
+@container work (max-width: 280px) { .work-button { flex: 1 1 100%; text-align: center; } }

@@ -1,0 +1,111 @@
+SLASHAND LLC
+MOESIS AND ALPHANSO SOFTWARE LICENSE AGREEMENT
+Version 1.0 | December 18, 2026
+
+Copyright © 2026 Slashand LLC. All rights reserved.
+
+1. Who this agreement covers
+
+This agreement is between Slashand LLC ("Slashand", "we" or "us") and the person or organization using Moesis or Alphanso ("you"). It covers each product you obtain, separately or together, including its extensions, desktop applications, command-line tools, bundled components, updates and documentation supplied under this agreement (the "Software").
+
+Review these terms before using the Software. By selecting "I agree" or otherwise indicating acceptance after being given an opportunity to review these terms, you agree to them. If you accept for an organization, you represent that you have authority to bind it. If you do not agree, decline and do not use the Software. You may uninstall it. This does not limit statutory cancellation or refund rights.
+
+2. Free use and commercial work
+
+The Free plan has no license fee and no fixed trial expiration. You may use Free features for personal, educational, open-source and commercial work, including work for an employer or paying clients. You may sell, license, distribute and charge for your own work without paying Slashand a royalty or displaying our branding.
+
+A paid subscription is optional. You need the applicable entitlement for paid features, additional capacity and managed services. Free use is subject to the published Free limits and this agreement. A model provider or other service you choose may charge you separately, even when your Slashand plan is Free.
+
+Free access does not make the Software open source or give you permission to distribute it as part of your own product. The Software is licensed, not sold.
+
+3. License grant
+
+Subject to this agreement, Slashand grants you a limited, worldwide, nonexclusive, nontransferable license to install and run the Software on devices and environments you control or are authorized to use, to make reasonable backup copies and to use the documentation in support of that use. You may use the Software with your own models, agents, repositories, tools and infrastructure through supported interfaces.
+
+An organization may deploy unmodified authorized copies internally to eligible employees and contractors, including through managed development environments. Each user must have the access required by the applicable plan. Internal deployment does not grant a right to redistribute the Software to clients or the public.
+
+Rights for one product extend to the other only to the extent included in the applicable offering. You may use bundled Alphanso components as part of Moesis. A separate standalone, redistribution, embedding, hosting or OEM license is required where the applicable offering does not grant that use.
+
+4. Plans, organizations and seats
+
+Your order, plan description and applicable service terms identify the included features, limits, billing period and support. Individual access belongs to the named user. Do not share a personal account or sign-in credentials. Organization administrators may assign and reassign eligible seats in accordance with the plan. An assigned user may use the Software for authorized organization work.
+
+Moesis Business is licensed per organization. A workspace groups work and permissions. The number of folders, branches or open editor tabs does not by itself determine the number of people licensed. Separate repository, project, machine, concurrency and usage limits may apply where disclosed.
+
+An administrator may manage organization access and shared resources within the permissions provided. Your organization is responsible for its assignments and for obtaining authority to share project materials. Membership alone does not authorize access to every repository or another user's private credentials.
+
+5. Your work and our rights
+
+As between you and Slashand, you retain your rights in your code, prompts, files, documentation, configurations, personal skills, project data and other materials. We claim no ownership of your work or of outputs generated for you merely because you use the Software. Your existing obligations to employers, clients, contributors and third parties remain applicable.
+
+You may use outputs in commercial projects to the extent you have the necessary rights. Output may be inaccurate, similar to other content or subject to third-party terms. This agreement does not promise that output is unique, copyrightable or free of third-party rights. Review it before relying on it.
+
+Slashand and its licensors retain their rights in the Software, its implementation, branding and supplied materials. You may use built-in skills, templates and examples for their intended purpose. You may include material expressly supplied for incorporation into your work in your deliverables. This does not authorize redistribution of the Software, a built-in skill library or a standalone copy of our documentation.
+
+6. Providers, agents and data
+
+You choose which projects, accounts, models and tools you connect and which permissions you grant. A configured agent may read, change or delete files, execute commands, use network services or perform other actions within its actual access. Review permissions and keep suitable backups and change controls, particularly for production work.
+
+When you direct the Software to use a provider, integration or managed operation, relevant instructions, project context and results may be transmitted to the selected service. Check its terms, charges and data handling before sending sensitive material. Only connect data and systems you are authorized to use.
+
+You grant Slashand the limited rights needed to handle materials you submit to our services to provide, secure and support the functionality you request and comply with applicable law. This clause does not grant a general right to train models on your private materials. Our applicable privacy notice and any data processing agreement describe the handling of personal data.
+
+You are responsible for assessing the changes you authorize. A generated recommendation, map, check, review or readiness report cannot guarantee security, regulatory compliance or a successful release.
+
+7. Restrictions
+
+Except where applicable law or a separate license permits it, you may not:
+
+- Sell, sublicense, rent, publicly redistribute or repackage the Software, or offer its functionality to others as a hosted service without authorization.
+- Modify, decompile, disassemble or reverse engineer the Software to obtain its source code or create a derivative version of it.
+- Bypass licensing controls, defeat access restrictions or misrepresent identities, seats or usage to obtain access you have not been granted.
+- Remove or falsify ownership notices, impersonate Slashand or misrepresent a modified product as an official release.
+- Use the Software to access systems without permission, interfere with services or violate applicable law or the rights of others.
+
+These restrictions do not prohibit ordinary consulting, commercial development, creating compatible integrations through supported interfaces, publishing reviews or developing independently created software. Rights that applicable law does not allow us to restrict remain intact, including applicable rights concerning interoperability, observation, testing, repair and backup copies.
+
+8. Third-party components
+
+Open-source and other third-party components may be governed by separate terms. Those terms control for the components they cover, including any rights to obtain source code, modify or redistribute those components. Retain any notices required by those terms. Third-party providers and external agents remain subject to their own agreements.
+
+9. Updates and early access
+
+Updates are covered by these terms unless provided with separate terms. Early Access and preview features may change, contain defects or be withdrawn. Test them before relying on them in a critical environment. We do not promise perpetual maintenance of a particular version, integration or hosted feature. Existing paid commitments and mandatory legal rights remain applicable.
+
+10. Cancellation, downgrade and termination
+
+When paid access ends, rights to paid features end according to the applicable order and subscription terms. If you remain eligible for Free, you may continue using Free features under this agreement. An expired organization seat does not transfer organization resources to a personal account.
+
+Downgrading does not transfer ownership of your code, personal skills or other work to Slashand. You may continue to use local copies of your own materials independently. Hosted history, synchronization, shared resources and managed services may become unavailable. Export materials you are entitled to keep before access ends. Retention and deletion are governed by applicable service terms, privacy notices and law.
+
+You may end this license by stopping use and removing your copies. Cancel any subscription separately through the applicable billing channel. Slashand may terminate this license for material breach after notice and a reasonable opportunity to correct it where appropriate. We may suspend affected access immediately where reasonably necessary to prevent serious harm, unauthorized access or unlawful use, subject to applicable law.
+
+When this license ends, stop using and remove the affected Software, except for copies you must retain by law. Rights in completed customer work, ownership provisions, liability limits and provisions intended to survive termination continue to apply.
+
+11. Warranties
+
+TO THE FULLEST EXTENT PERMITTED BY LAW AND EXCEPT FOR EXPRESS COMMITMENTS IN AN APPLICABLE AGREEMENT, THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE." SLASHAND DISCLAIMS IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE SOFTWARE OR ITS OUTPUT WILL BE ERROR-FREE, UNINTERRUPTED OR SUITABLE FOR EVERY PURPOSE.
+
+12. Limits of liability
+
+TO THE FULLEST EXTENT PERMITTED BY LAW, SLASHAND WILL NOT BE LIABLE FOR INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL OR PUNITIVE DAMAGES, INCLUDING INDIRECT LOSS OF PROFITS, BUSINESS OPPORTUNITIES OR DATA.
+
+TO THE FULLEST EXTENT PERMITTED BY LAW, SLASHAND'S TOTAL LIABILITY UNDER THIS AGREEMENT FOR ALL CLAIMS ARISING FROM THE AFFECTED SOFTWARE WILL NOT EXCEED THE GREATER OF US $100 OR THE AMOUNT PAID TO SLASHAND FOR THE AFFECTED SOFTWARE IN THE 12 MONTHS BEFORE THE FIRST EVENT GIVING RISE TO THE CLAIM.
+
+These limits do not apply to fraud, willful misconduct, gross negligence, death or personal injury caused by negligence or any liability that applicable law prohibits us from limiting. Nothing in this agreement excludes mandatory consumer warranties, remedies or other nonwaivable rights.
+
+13. Other agreements and changes
+
+A negotiated agreement signed by Slashand and you controls to the extent it conflicts with these terms. Applicable order terms govern purchased quantities, fees and duration. Separate service terms govern hosted services, billing, renewals and cancellations. Distribution platform terms also apply to your use of that platform.
+
+We will identify revised terms by version and date and provide notice of material changes. We will obtain acceptance where required. A revised license does not retroactively change ownership of work you already created.
+
+14. Governing law and general terms
+
+Texas law and applicable United States federal law govern this agreement, without regard to conflict-of-law rules. If you are a consumer, you retain mandatory protections and any rights to bring proceedings in the courts available to you under applicable law. If any provision cannot be enforced, the remaining provisions continue in effect to the extent permitted by law. A failure to enforce a provision does not waive it.
+
+15. Contact
+
+Slashand LLC
+https://slashand.com
+support@slashand.com

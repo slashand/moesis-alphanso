@@ -1,0 +1,420 @@
+{
+  "name": "moesis",
+  "displayName": "Moesis",
+  "description": "Follow agent runs, trace changes to tests and edit suggested follow-ups in VS Code with local project context from Alphanso.",
+  "version": "26.1219.3",
+  "publisher": "slashand",
+  "preview": true,
+  "pricing": "Free",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE.txt",
+  "homepage": "https://moesis.dev",
+  "galleryBanner": {
+    "color": "#070f18",
+    "theme": "dark"
+  },
+  "keywords": [
+    "alphanso",
+    "engineering",
+    "workbench",
+    "coding agents",
+    "agent skills",
+    "verification",
+    "code review",
+    "investigation",
+    "project map",
+    "architecture",
+    "handoff",
+    "ai"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/slashand/moesis-alphanso.git",
+    "directory": "apps/vscode"
+  },
+  "engines": {
+    "vscode": "^1.121.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Testing",
+    "Visualization"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onUri",
+    "onWebviewPanel:moesis.builder",
+    "onWebviewPanel:moesis.engineering",
+    "onWebviewPanel:moesis.guide",
+    "onWebviewPanel:moesis.project"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "moesis.project.open",
+        "title": "Moesis: Open Project Workspace",
+        "icon": "media/moesis-title.svg"
+      },
+      {
+        "command": "moesis.engineering.open",
+        "title": "Moesis: Open Engineering Records"
+      },
+      {
+        "command": "moesis.agents.open",
+        "title": "Moesis: Open Coding Agents"
+      },
+      {
+        "command": "moesis.providers.open",
+        "title": "Moesis: Open Providers and Models"
+      },
+      {
+        "command": "moesis.skills.open",
+        "title": "Moesis: Open Skills"
+      },
+      {
+        "command": "moesis.builder.open",
+        "title": "Moesis: Open the Project Builder"
+      },
+      {
+        "command": "moesis.wiki.open",
+        "title": "Moesis: Open the Project Wiki"
+      },
+      {
+        "command": "moesis.publicMap.open",
+        "title": "Moesis: Map a Public Repository"
+      },
+      {
+        "command": "moesis.usage.open",
+        "title": "Moesis: Open Usage and Cost"
+      },
+      {
+        "command": "moesis.storage",
+        "title": "Moesis: Storage & Activity"
+      },
+      {
+        "command": "moesis.guide.open",
+        "title": "Moesis: Open the Guide",
+        "icon": "$(book)"
+      },
+      {
+        "command": "moesis.privacy",
+        "title": "Moesis: Privacy Policy"
+      },
+      {
+        "command": "moesis.terms",
+        "title": "Moesis: Terms of Use"
+      },
+      {
+        "command": "moesis.investigateProject",
+        "title": "Moesis: New Objective"
+      },
+      {
+        "command": "moesis.map.back",
+        "title": "Moesis: Go Back on the Map",
+        "enablement": "activeWebviewPanelId == 'moesis.project' || activeWebviewPanelId == 'moesis.map'"
+      },
+      {
+        "command": "moesis.map.forward",
+        "title": "Moesis: Go Forward on the Map",
+        "enablement": "activeWebviewPanelId == 'moesis.project' || activeWebviewPanelId == 'moesis.map'"
+      },
+      {
+        "command": "moesis.openCodeGraph",
+        "title": "Moesis: Explore Code Graph"
+      },
+      {
+        "command": "moesis.openSidebar",
+        "title": "Moesis: Open Workspace Sidebar"
+      },
+      {
+        "command": "moesis.workbench.open",
+        "title": "Moesis: Open Workbench",
+        "icon": "media/moesis-title.svg"
+      },
+      {
+        "command": "moesis.newTask",
+        "title": "Moesis: New Review Task"
+      },
+      {
+        "command": "moesis.startSourceControlObjective",
+        "title": "Moesis: Open a Committed Change",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "moesis.refreshSourceControlObjective",
+        "title": "Moesis: Reopen Source Control Objective",
+        "icon": "$(history)"
+      },
+      {
+        "command": "moesis.inspectVerificationAvailability",
+        "title": "Moesis: Inspect Verification Availability"
+      },
+      {
+        "command": "moesis.inspectObjectiveStorage",
+        "title": "Moesis: Inspect Objective Storage"
+      },
+      {
+        "command": "moesis.inspect",
+        "title": "Moesis: Inspect Task"
+      },
+      {
+        "command": "moesis.impact",
+        "title": "Moesis: Inspect Affected Objectives"
+      },
+      {
+        "command": "moesis.check",
+        "title": "Moesis: Refresh Adapter Evidence"
+      },
+      {
+        "command": "moesis.pause",
+        "title": "Moesis: Pause Task"
+      },
+      {
+        "command": "moesis.resume",
+        "title": "Moesis: Resume Task"
+      },
+      {
+        "command": "moesis.cancel",
+        "title": "Moesis: Cancel Task"
+      },
+      {
+        "command": "moesis.modelHistory",
+        "title": "Moesis: Show Earlier Model Runs"
+      },
+      {
+        "command": "moesis.readContext",
+        "title": "Moesis: Review Selected Read Context"
+      },
+      {
+        "command": "moesis.newWorkPackage",
+        "title": "Moesis: New Work Package Proposal"
+      },
+      {
+        "command": "moesis.reviewWorkPackage",
+        "title": "Moesis: Review Work Package Creation"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "moesis",
+          "title": "Moesis",
+          "icon": "media/moesis-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "moesis": [
+        {
+          "type": "webview",
+          "id": "moesis.projectWorkspace",
+          "name": "Project",
+          "icon": "media/moesis-activity.svg",
+          "visibility": "visible"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "moesis.map.back",
+        "key": "alt+left",
+        "mac": "ctrl+-",
+        "when": "activeWebviewPanelId == 'moesis.project' || activeWebviewPanelId == 'moesis.map'"
+      },
+      {
+        "command": "moesis.map.forward",
+        "key": "alt+right",
+        "mac": "ctrl+shift+-",
+        "when": "activeWebviewPanelId == 'moesis.project' || activeWebviewPanelId == 'moesis.map'"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "moesis.project.open",
+          "when": "isWorkspaceTrusted",
+          "group": "navigation@40"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "moesis.guide.open",
+          "when": "view == moesis.projectWorkspace",
+          "group": "navigation@9"
+        },
+        {
+          "command": "moesis.storage",
+          "when": "view == moesis.projectWorkspace",
+          "group": "1_settings"
+        },
+        {
+          "command": "moesis.privacy",
+          "when": "view == moesis.projectWorkspace",
+          "group": "2_legal@1"
+        },
+        {
+          "command": "moesis.terms",
+          "when": "view == moesis.projectWorkspace",
+          "group": "2_legal@2"
+        }
+      ],
+      "scm/title": [
+        {
+          "command": "moesis.startSourceControlObjective",
+          "when": "scmProvider == git && isWorkspaceTrusted",
+          "group": "navigation"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "moesis.startSourceControlObjective",
+          "when": "scmProvider == git && isWorkspaceTrusted",
+          "group": "moesis"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "moesis.openCodeGraph",
+          "when": "false"
+        },
+        {
+          "command": "moesis.newTask",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Moesis",
+      "properties": {
+        "moesis.storage.moesisHome": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Absolute path for Moesis preferences, client state and project references. Empty uses `MOESIS_HOME`, then `~/.moesis`."
+        },
+        "moesis.storage.alphansoHome": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Absolute path for Alphanso sessions, execution journals and evidence. Empty uses `ALPHANSO_HOME`, then `~/.alphanso`."
+        },
+        "moesis.account.serviceOrigin": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "For development and staging. Either `https://account-staging.moesis.dev` or a loopback address of a locally running Moesis account site, such as `http://127.0.0.1:8787`. Empty uses `https://account.moesis.dev`."
+        },
+        "moesis.checks.nodePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Absolute path of the Node.js executable approved checks run with. Empty searches `PATH`."
+        },
+        "moesis.composer.suggestions": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Suggest an editable follow-up from local Alphanso evidence after a completed agent turn. Tab inserts it and Escape dismisses it."
+        }
+      }
+    },
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "moesis.projectTools",
+        "label": "Moesis project knowledge"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get started with Moesis",
+        "description": "From an open folder to a first result that you can check.",
+        "steps": [
+          {
+            "id": "sign-in",
+            "title": "Open your project and sign in",
+            "description": "Moesis reads the open folder by itself. You can explore the map without an account. To start work, choose **Sign in** at the top of the sidebar and compare the code in your browser.\n[Open the sidebar](command:moesis.openSidebar)\n[Read: your first run](command:moesis.guide.open?%5B%22first-run%22%5D)",
+            "media": {
+              "markdown": "guide/moesis-sidebar.md"
+            },
+            "completionEvents": [
+              "onCommand:moesis.openSidebar"
+            ]
+          },
+          {
+            "id": "agent",
+            "title": "Choose who does the work",
+            "description": "Use a coding agent that is installed on this computer, with its own account and model. Or connect a provider of your own and choose from its models.\n[Show my coding agents](command:moesis.agents.open)\n[Add a provider](command:moesis.providers.open)\n[Read: providers and models](command:moesis.guide.open?%5B%22providers%22%5D)",
+            "media": {
+              "image": "guide/images/providers.webp",
+              "altText": "A connected provider with its models and the profiles that use them"
+            },
+            "completionEvents": [
+              "onCommand:moesis.agents.open",
+              "onCommand:moesis.providers.open"
+            ]
+          },
+          {
+            "id": "profile",
+            "title": "Save a work profile",
+            "description": "A work profile joins a model with a permission, its purposes and your instructions. Keep one for coding and one for review.\n[Open providers and profiles](command:moesis.providers.open)\n[Read: work profiles](command:moesis.guide.open?%5B%22profiles%22%5D)",
+            "media": {
+              "image": "guide/images/profile-new.webp",
+              "altText": "The form for a new work profile"
+            },
+            "completionEvents": [
+              "onCommand:moesis.providers.open"
+            ]
+          },
+          {
+            "id": "objective",
+            "title": "Say what must be true",
+            "description": "Write the outcome you want and press Enter. The agent works in your project, and the map shows where. Nothing is sent before you press Enter.\n[Start an objective](command:moesis.investigateProject)\n[Read: work with the agent](command:moesis.guide.open?%5B%22conversation%22%5D)",
+            "media": {
+              "markdown": "guide/agent-at-work.md"
+            },
+            "completionEvents": [
+              "onCommand:moesis.investigateProject"
+            ]
+          },
+          {
+            "id": "evidence",
+            "title": "See whether it was accomplished",
+            "description": "Below the answer, Alphanso states what the change reached, what is verified and what nobody has proved yet. Approve the checks that are missing. Each shows its exact command first.\n[Read: evidence and checks](command:moesis.guide.open?%5B%22evidence%22%5D)",
+            "media": {
+              "markdown": "guide/report.md"
+            },
+            "completionEvents": [
+              "onCommand:moesis.guide.open"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc -p . && node scripts/sync-assets.mjs"
+  },
+  "dependencies": {
+    "@moesis/alphanso": "0.1.0",
+    "@moesis/moesis": "0.1.0",
+    "@moesis/workspace": "0.1.0",
+    "@moesis/protocol": "0.1.0",
+    "@moesis/ui": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/vscode": "1.120.0",
+    "@vscode/test-electron": "3.1.0",
+    "typescript": "6.0.3",
+    "three": "0.187.0"
+  },
+  "icon": "media/marketplace-icon.png"
+}

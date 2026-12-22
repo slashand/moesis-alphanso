@@ -1,0 +1,93 @@
+name: 'Code graph'
+description: 'A relationship between files or names is missing, wrong or leads to the wrong place.'
+title: 'Code graph: '
+labels: ['type: bug', 'area: code-graph', 'status: needs-triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. **Treat this issue as public.** Remove account details, keys and tokens, private code and private paths before you submit.
+        For a vulnerability use the [private route](https://github.com/slashand/moesis-alphanso/security/policy). For your account, plan or an invoice use [private support](https://github.com/slashand/moesis-alphanso/blob/main/SUPPORT.md).
+  - type: dropdown
+    id: product
+    attributes:
+      label: 'Product'
+      options:
+        - 'Moesis'
+        - 'Alphanso'
+        - 'Both, or not sure'
+    validations:
+      required: true
+  - type: dropdown
+    id: problem
+    attributes:
+      label: 'What is wrong?'
+      options:
+        - 'A relationship is missing'
+        - 'A relationship is shown that does not exist'
+        - 'A relationship points to the wrong place'
+        - 'Opening a place goes to the wrong line or file'
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: 'Language or languages'
+      placeholder: 'TypeScript importing a Python script, for example'
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 'The relationship you expected'
+      placeholder: 'cart.ts imports total from price.ts. I expected cart.ts under Used by for price.ts.'
+      description: 'From which file or name to which, and by what kind of link: an import, a call, a reference.'
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 'What Moesis shows'
+      description: 'Where you looked, for example the map, Depends on, Used by or an investigation, and what stood there.'
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: 'A minimal example'
+      description: 'The smallest files that show it, with private code replaced. Two short files are usually enough.'
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 'Version'
+      description: 'In VS Code, open Extensions and choose Moesis. The version stands beside the name.'
+      placeholder: '26.1218.11'
+    validations:
+      required: true
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: 'Operating system'
+      options:
+        - 'Windows'
+        - 'macOS'
+        - 'Linux'
+        - 'Other'
+    validations:
+      required: true
+  - type: input
+    id: editor
+    attributes:
+      label: 'VS Code version, and the coding agent or integration if one is part of it'
+      placeholder: 'VS Code 1.121, with the name and version of the agent'
+    validations:
+      required: false
+  - type: checkboxes
+    id: public
+    attributes:
+      label: 'Before you submit'
+      options:
+        - label: I removed account details, keys, private code and private paths, and this is not a vulnerability report.
+          required: true

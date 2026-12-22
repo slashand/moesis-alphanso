@@ -1,0 +1,98 @@
+name: 'Bug report'
+description: 'Something is broken or behaves differently from what the documentation says.'
+title: 'Bug: '
+labels: ['type: bug', 'status: needs-triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. **Treat this issue as public.** Remove account details, keys and tokens, private code and private paths before you submit.
+        For a vulnerability use the [private route](https://github.com/slashand/moesis-alphanso/security/policy). For your account, plan or an invoice use [private support](https://github.com/slashand/moesis-alphanso/blob/main/SUPPORT.md).
+  - type: dropdown
+    id: product
+    attributes:
+      label: 'Product'
+      options:
+        - 'Moesis'
+        - 'Alphanso'
+        - 'Both, or not sure'
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 'Steps'
+      description: 'What you did, one step on each line, from a state that others can reach.'
+      placeholder: |
+        1. Open a trusted folder with two TypeScript files.
+        2. Wait for the project scan to finish.
+        3. Open the map and select the imported file.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 'What you expected'
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 'What happened'
+      description: 'Include any error message with private details removed. Say how often this happens.'
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 'Impact'
+      description: 'What this keeps you from doing, and whether you found a way around it.'
+    validations:
+      required: false
+  - type: input
+    id: worked-in
+    attributes:
+      label: 'Last working version (if known)'
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: 'Version'
+      description: 'In VS Code, open Extensions and choose Moesis. The version stands beside the name.'
+      placeholder: '26.1218.11'
+    validations:
+      required: true
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: 'Operating system'
+      options:
+        - 'Windows'
+        - 'macOS'
+        - 'Linux'
+        - 'Other'
+    validations:
+      required: true
+  - type: input
+    id: editor
+    attributes:
+      label: 'VS Code version and any relevant agent or integration'
+      description: 'For Alphanso alone, give the Node.js version instead.'
+      placeholder: 'VS Code 1.121, with the name and version of the agent'
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 'Evidence (optional)'
+      description: 'A short excerpt, a picture or a small example, with private details removed. Please do not attach a full diagnostic archive.'
+    validations:
+      required: false
+  - type: checkboxes
+    id: public
+    attributes:
+      label: 'Before you submit'
+      options:
+        - label: I removed account details, keys, private code and private paths, and this is not a vulnerability report.
+          required: true

@@ -1,0 +1,350 @@
+import { randomUUID } from 'node:crypto';
+import { AgentFailure, wire } from './agent-contract.js';
+import type {
+  AgentChoice, AgentConnection, AgentDefinition, AgentEnd, AgentEvent, AgentHandler, AgentMessage, AgentMode, AgentReply, AgentSession, AgentToolKind, AgentUsage
+} from './agent-contract.js';
+import { AgentClosed, AgentProcess, findCommand } from './agent-process.js';
+
+const { count, list, record, tail, text } = wire;
+const answerMs = 60_000;
+
+const kinds: Readonly<Record<string, AgentToolKind>> = {
+  Bash: 'execute', Edit: 'edit', Glob: 'search', Grep: 'search', MultiEdit: 'edit', NotebookEdit: 'edit', PowerShell: 'execute', Read: 'read', WebFetch: 'fetch', WebSearch: 'fetch', Write: 'edit'
+};
+const modes: readonly AgentMode[] = [
+  { id: 'default', label: 'Ask before changes' }, { id: 'acceptEdits', label: 'Accept edits' }, { id: 'plan', label: 'Plan only' }, { id: 'auto', label: 'Auto' }
+];
+const notSignedIn = /not logged in|\/login|invalid api key|authentication_error/i;
+
+const pathOf = (input: Record<string, unknown>) => text(input.file_path, 4096) ?? text(input.notebook_path, 4096);
+
+/** What a tool returned, as text. */
+function outputOf(content: unknown): string | undefined {
+  return tail(content) ?? (list(content).map(record).map(item => tail(item.text)).filter(Boolean).join('\n') || undefined);
+}
+
+/** A tool call in words. The name and the target are the agent's own. */
+function titleOf(name: string, input: Record<string, unknown>): string {
+  const target = text(input.command, 300) ?? text(input.pattern, 200) ?? text(input.url, 300) ?? text(input.query, 300) ?? text(input.description, 300);
+  return [name, target].filter(Boolean).join(': ');
+}
+
+function usageOf(message: Record<string, unknown>): AgentUsage {
+  const usage = record(message.usage);
+  return {
+    inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens), cachedTokens: count(usage.cache_read_input_tokens), costUsd: count(message.total_cost_usd)
+  };
+}
+
+type Turn = {
+  end(end: AgentEnd): void;
+  /** Text already arrived in pieces for the message that is being written. */
+  pieces: boolean;
+  spoke: boolean;
+  stopping: boolean
+};
+
+/** Runs one conversation of an agent that reads and writes a stream of JSON messages. */
+class StreamConversation {
+  private readonly controls = new Map<string, {
+    reject(error: Error): void;
+    resolve(value: Record<string, unknown>): void
+  }>();
+  private readonly definition: AgentDefinition;
+  private readonly handler: AgentHandler;
+  private readonly process: AgentProcess;
+  private turn?: Turn;
+
+  private async answer(id: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (body.subtype !== 'can_use_tool')
+      throw new Error('This client cannot answer that request.');
+    const name = String(body.tool_name);
+    const input = record(body.input);
+    if (name === 'AskUserQuestion')
+      return this.question(id, input);
+    const suggestions = list(body.permission_suggestions);
+    const choices: AgentChoice[] = [
+      { id: 'allow', label: 'Allow once', effect: 'allow' },
+      ...(suggestions.length ? [{ id: 'allow-always', label: 'Allow and do not ask again', effect: 'allow-always' as const }] : []),
+      { id: 'deny', label: 'Deny', effect: 'deny' }, { id: 'stop', label: 'Deny and stop', effect: 'deny' }
+    ];
+    const path = pathOf(input);
+    const reply = await this.handler.request({
+      id, kind: 'permission', title: text(body.title, 1000) ?? text(body.display_name, 200) ?? name, detail: text(input.command) ?? text(input.plan) ?? text(body.description),
+      paths: path ? [path] : [], choices, questions: []
+    }).catch(() => undefined);
+    if (reply?.choice === 'allow' || reply?.choice === 'allow-always')
+      return { behavior: 'allow', updatedInput: input, ...(reply.choice === 'allow-always' ? { updatedPermissions: suggestions } : {}) };
+    return { behavior: 'deny', message: 'The developer declined this.', interrupt: reply?.choice !== 'deny' };
+  }
+
+  private async question(id: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const questions = list(input.questions).map(record).map((item, position) => ({
+      id: String(position), title: text(item.header, 200) ?? 'Question', text: text(item.question) ?? '', free: true, secret: false,
+      options: list(item.options).map(record).map(option => ({ label: String(option.label), detail: text(option.description, 400) }))
+    }));
+    const reply: AgentReply | undefined = await this.handler.request({ id, kind: 'question', title: questions[0]?.title ?? 'Question', paths: [], choices: [], questions }).catch(() => undefined);
+    return reply?.answers ? { behavior: 'allow', updatedInput: { ...input, answers: Object.fromEntries(questions.map(item => [item.text, (reply.answers?.[item.id] ?? []).join(', ')])) } }
+      : { behavior: 'deny', message: 'The developer did not answer.', interrupt: false };
+  }
+
+  private receive(message: Record<string, unknown>): void {
+    switch (message.type) {
+      case 'assistant':
+        this.said(record(message.message));
+        return;
+      case 'control_request': {
+        const id = String(message.request_id);
+        this.answer(id, record(message.request)).then(response => this.process.write({ type: 'control_response', response: { subtype: 'success', request_id: id, response } }),
+          (error: Error) => this.process.write({ type: 'control_response', response: { subtype: 'error', request_id: id, error: error.message } }));
+        return;
+      }
+      case 'control_response': {
+        const response = record(message.response);
+        const waiting = this.controls.get(String(response.request_id));
+        this.controls.delete(String(response.request_id));
+        if (response.subtype === 'success')
+          waiting?.resolve(record(response.response));
+        else
+          waiting?.reject(new AgentFailure('failed', text(response.error, 600) ?? 'The agent refused the request.'));
+        return;
+      }
+      case 'result':
+        this.ended(message);
+        return;
+      case 'stream_event':
+        this.streamed(record(message.event), message.parent_tool_use_id);
+        return;
+      case 'system':
+        if (message.subtype === 'init') {
+          this.model = text(message.model, 200);
+          this.version = text(message.claude_code_version, 60);
+          this.changeMode(text(message.permissionMode, 60));
+        } else if (message.subtype === 'status')
+          this.changeMode(text(message.permissionMode, 60));
+        else if (message.subtype === 'compact_boundary')
+          this.emit({ type: 'notice', text: 'The agent shortened its memory of this conversation.' });
+        return;
+      case 'user':
+        for (const item of list(record(message.message).content).map(record).filter(item => item.type === 'tool_result'))
+          this.emit({ type: 'tool', id: String(item.tool_use_id), state: item.is_error === true ? 'failed' : 'completed', output: outputOf(item.content) });
+        return;
+      default:
+    }
+  }
+
+  private changeMode(mode: string | undefined): void {
+    if (mode && mode !== this.mode) {
+      this.mode = mode;
+      this.handler.event({ type: 'mode', mode });
+    }
+  }
+
+  private emit(event: AgentEvent): void {
+    if (this.turn)
+      this.handler.event(event);
+  }
+
+  private ended(message: Record<string, unknown>): void {
+    const { turn } = this;
+    if (!turn)
+      return;
+    this.turn = undefined;
+    const usage = usageOf(message);
+    const detail = text(message.result, 1000) ?? text(list(message.errors)[0], 1000);
+    const failed = message.is_error === true || message.subtype !== 'success';
+    turn.end(turn.stopping ? { outcome: 'stopped', usage } : !failed ? { outcome: 'completed', usage }
+      : message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd' ? { outcome: 'limit', detail, usage }
+        : message.api_error_status === 401 || detail && notSignedIn.test(detail) ? { outcome: 'sign-in', detail: `${this.definition.label} is not signed in. Sign in with ${this.definition.label} itself, then send the message again.`, usage }
+          : { outcome: 'failed', detail, usage });
+  }
+
+  private said(message: Record<string, unknown>): void {
+    const { turn } = this;
+    for (const item of list(message.content).map(record)) {
+      if (item.type === 'text' && typeof item.text === 'string' && turn && !turn.pieces)
+        this.write(item.text);
+      if (item.type === 'tool_use') {
+        const input = record(item.input);
+        const name = String(item.name);
+        const path = pathOf(input);
+        if (name === 'TodoWrite')
+          this.emit({
+            type: 'plan', steps: list(input.todos).map(record).map(step => ({
+              text: text(step.content) ?? '', state: step.status === 'completed' ? 'completed' as const : step.status === 'in_progress' ? 'running' as const : 'pending' as const
+            })).filter(step => step.text)
+          });
+        else
+          this.emit({ type: 'tool', id: String(item.id), title: titleOf(name, input), kind: kinds[name] ?? 'other', state: 'running', ...(path ? { paths: [path] } : {}) });
+      }
+    }
+    if (turn)
+      turn.pieces = false;
+  }
+
+  private streamed(event: Record<string, unknown>, parent: unknown): void {
+    const delta = record(event.delta);
+    // What a helper of the agent writes belongs to its own step, not to the answer.
+    if (event.type !== 'content_block_delta' || typeof parent === 'string')
+      return;
+    if (delta.type === 'text_delta' && typeof delta.text === 'string')
+      this.write(delta.text);
+    if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string')
+      this.emit({ type: 'thought', text: delta.thinking });
+  }
+
+  private write(value: string): void {
+    const { turn } = this;
+    if (!turn || !value)
+      return;
+    if (!turn.pieces && turn.spoke)
+      this.emit({ type: 'text', text: '\n\n' });
+    turn.pieces = true;
+    turn.spoke = true;
+    this.emit({ type: 'text', text: value });
+  }
+
+  public constructor(definition: AgentDefinition, args: readonly string[], cwd: string, handler: AgentHandler, environment?: NodeJS.ProcessEnv) {
+    this.definition = definition;
+    this.handler = handler;
+    this.process = new AgentProcess(definition.command, args, cwd, message => this.receive(message), environment);
+    this.closed = this.process.closed;
+    void this.closed.then(detail => {
+      for (const { reject } of this.controls.values())
+        reject(new AgentFailure('failed', `${definition.label} ended while it started.${detail ? ` It said: ${detail.slice(-400)}` : ''}`));
+      this.controls.clear();
+      this.turn?.end({ outcome: 'unknown', detail: new AgentClosed().message });
+      this.turn = undefined;
+    });
+  }
+
+  public readonly closed: Promise<string | undefined>;
+  public mode?: string;
+  public model?: string;
+  public version?: string;
+
+  public control(request: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.controls.delete(id);
+        reject(new AgentFailure('failed', `${this.definition.label} did not answer in time.`));
+      }, answerMs);
+      this.controls.set(id, {
+        reject(error) {
+          clearTimeout(timer);
+          reject(error);
+        },
+        resolve(value) {
+          clearTimeout(timer);
+          resolve(value);
+        }
+      });
+      if (!this.process.write({ type: 'control_request', request_id: id, request })) {
+        this.controls.get(id)?.reject(new AgentFailure('failed', `${this.definition.label} is not running any more.`));
+        this.controls.delete(id);
+      }
+    });
+  }
+
+  public dispose(): void {
+    this.process.dispose();
+  }
+
+  public send({ notes, references, text: value }: AgentMessage, sent: () => void): Promise<AgentEnd> {
+    return new Promise(resolve => {
+      this.turn = { end: resolve, pieces: false, spoke: false, stopping: false };
+      const content = [{ type: 'text', text: value }, ...notes.map(note => ({ type: 'text', text: note.text })), ...references.map(({ path }) => ({ type: 'text', text: `@${path}` }))];
+      if (this.process.write({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }))
+        sent();
+      else {
+        this.turn = undefined;
+        resolve({ outcome: 'failed', detail: `${this.definition.label} is not running any more.` });
+      }
+    });
+  }
+
+  public async stop(): Promise<void> {
+    if (this.turn) {
+      this.turn.stopping = true;
+      await this.control({ subtype: 'interrupt' });
+    }
+  }
+}
+
+/** Connects to an agent whose conversations are streams of JSON messages, one process for each conversation. */
+export async function connectStream(definition: AgentDefinition, cwd: string, environment?: NodeJS.ProcessEnv): Promise<AgentConnection> {
+  const { command, label } = definition;
+  if (!findCommand(command, environment))
+    throw new AgentFailure('missing', `${command} was not found on this computer. Install the agent, or give its full path.`);
+  const open = new Set<StreamConversation>();
+  const agent: {
+    name: string;
+    version?: string
+  } = { name: label };
+  let close: (detail?: string) => void;
+  const closed = new Promise<string | undefined>(resolve => {
+    close = resolve;
+  });
+
+  async function begin(folder: string, identity: readonly string[], handler: AgentHandler): Promise<StreamConversation> {
+    const conversation = new StreamConversation(definition, [...definition.args, ...identity], folder, handler, environment);
+    try {
+      await conversation.control({ subtype: 'initialize', hooks: null });
+    } catch (error) {
+      conversation.dispose();
+      throw error;
+    }
+    open.add(conversation);
+    void conversation.closed.then(detail => {
+      open.delete(conversation);
+      if (!open.size)
+        close(detail);
+    });
+    return conversation;
+  }
+
+  return {
+    agent, closed,
+    dispose() {
+      for (const conversation of open)
+        conversation.dispose();
+      if (!open.size)
+        close();
+    },
+    async open({ cwd: folder, resume, tools }, handler): Promise<AgentSession> {
+      let id = resume ?? randomUUID();
+      let continued = Boolean(resume);
+      const conversation = await begin(folder, resume ? ['--resume', resume] : ['--session-id', id], handler).catch(async (error: unknown) => {
+        if (!resume)
+          throw error;
+        // The agent no longer has that conversation. A new one starts, and the page says so.
+        id = randomUUID();
+        continued = false;
+        return begin(folder, ['--session-id', id], handler);
+      });
+      if (tools.length)
+        await conversation.control({ subtype: 'mcp_set_servers', servers: Object.fromEntries(tools.map(({ args, command: program, env, name }) => [name, { type: 'stdio', command: program, args, env }])) })
+          .catch(() => handler.event({ type: 'notice', text: 'The agent did not accept the project tools. The conversation works without them.' }));
+      return {
+        id, continued, modes,
+        get mode() {
+          return conversation.mode ?? 'default';
+        },
+        get model() {
+          return conversation.model;
+        },
+        async send(message, sent) {
+          const end = await conversation.send(message, sent);
+          agent.version = conversation.version;
+          return end;
+        },
+        async setMode(mode) {
+          await conversation.control({ subtype: 'set_permission_mode', mode });
+          conversation.mode = mode;
+        },
+        stop: () => conversation.stop()
+      };
+    }
+  };
+}

@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/slashand/moesis-alphanso/blob/main/SECURITY.md
+    about: See the security policy or email security@slashand.com privately. Never include a vulnerability in an issue.
+  - name: Account, plan and invoices
+    url: https://moesis.dev/support
+    about: Private help with sign-in, your plan, seats, payments and invoices. You can also write to support@slashand.com.
+  - name: Questions, ideas and workflows
+    url: https://github.com/slashand/moesis-alphanso/discussions
+    about: Ask how to do something, show how you work or talk about an idea before it becomes a request.
+  - name: Documentation
+    url: https://moesis.dev/docs
+    about: The guide to Moesis. The same guide opens inside VS Code with the command Moesis, Open the Guide.

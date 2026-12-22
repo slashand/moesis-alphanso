@@ -1,0 +1,38 @@
+/* The page of one map: a public repository in the editor, or a map saved as a file. Colours come from the project page. */
+body.map-page { margin: 0; height: 100vh; overflow: hidden; background: var(--ground); color: var(--text); font: var(--vscode-font-size, 13px)/1.5 var(--vscode-font-family, system-ui, sans-serif); }
+#map-app { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); height: 100%; }
+#map-app > main { grid-row: 4; min-width: 0; min-height: 0; }
+.map-bar { grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--glass-border); background: var(--surface); }
+.map-bar h1 { margin: 0; font-size: 1.15em; font-weight: 600; overflow-wrap: anywhere; }
+.map-bar form { display: flex; flex: 1 1 320px; flex-wrap: wrap; align-items: center; gap: 8px; }
+.map-bar label { color: var(--muted); }
+.map-bar input { flex: 1 1 180px; min-width: 0; max-width: 340px; min-height: 28px; padding: 3px 8px; border: 1px solid var(--field-border); border-radius: 3px; background: var(--vscode-input-background, var(--glass)); color: var(--text); font: inherit; }
+.map-bar input:focus { border-color: var(--field-focus); outline: none; }
+.map-page .spacer { flex: 1 1 0; }
+.map-page .muted { color: var(--muted); }
+.map-page button { font: inherit; color: var(--text); cursor: pointer; }
+:is(.map-bar, .map-actions) button { min-height: 28px; padding: 3px 12px; border: 1px solid var(--glass-border); border-radius: 3px; background: var(--glass); }
+:is(.map-bar, .map-actions) button.primary { border-color: transparent; background: var(--vscode-button-background, var(--accent)); color: var(--vscode-button-foreground, #fff); }
+.map-page button:disabled { opacity: .55; cursor: default; }
+#map-message { grid-row: 2; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--glass-border); color: var(--muted); }
+#map-message.bad { color: var(--failed); }
+#map-place { grid-row: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 7px 16px; border-bottom: 1px solid var(--glass-border); }
+.map-page [hidden] { display: none !important; }
+.map-views { display: flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
+.map-views button { padding: 3px 9px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--muted); }
+.map-views button:hover { color: var(--text); }
+.map-views button[aria-pressed="true"] { border-color: var(--glass-border); background: var(--glass); color: var(--text); }
+.map-page .glyph { width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: none; }
+.map-page .link { padding: 0; border: 0; background: none; color: var(--accent-strong); text-align: left; }
+.map-page .secondary { padding: 3px 10px; border: 1px solid var(--glass-border); border-radius: 3px; background: var(--glass); }
+.map-page :focus-visible { outline: 1px solid var(--field-focus); outline-offset: 1px; }
+#map-dialog { width: min(820px, calc(100vw - 32px)); max-height: calc(100vh - 40px); padding: 16px 20px; border: 1px solid var(--glass-border); border-radius: 6px; background: var(--popover); color: var(--text); }
+#map-dialog h2 { margin: 0 0 10px; font-size: 1.1em; }
+#map-dialog::backdrop { background: rgb(0 0 0 / .5); }
+#map-text { max-height: 62vh; margin: 0 0 12px; overflow: auto; font: .95em/1.5 var(--vscode-editor-font-family, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.map-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (prefers-color-scheme: light) {
+  /* A saved file has no editor theme. It follows the system, with the same light colours as the project page. */
+  body.map-page.saved { color-scheme: light; --surface: #f4f7fb; --surface-2: rgba(255, 255, 255, .86); --glass: rgba(255, 255, 255, .78); --glass-border: rgba(40, 80, 140, .2); --text: #142033; --muted: #55657a; --accent: #2563eb; --accent-strong: #1d4ed8; --dep-strong: #11798f; --ground: #eef3f9; --popover: #ffffff; --option-hover: rgba(37, 99, 235, .09); }
+}
+#map-place .crumbs { flex: 1 1 320px; }
