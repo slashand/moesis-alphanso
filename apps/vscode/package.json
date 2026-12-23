@@ -9,6 +9,7 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSE.txt",
   "homepage": "https://moesis.dev",
+  "bugs": { "url": "https://github.com/slashand/moesis-alphanso/issues" },
   "galleryBanner": {
     "color": "#070f18",
     "theme": "dark"

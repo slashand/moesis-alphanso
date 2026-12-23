@@ -90,7 +90,7 @@ def validate(pr, bot, get=download):
     check(
         bot
         and pr["user"]["login"] == bot
-        and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1503437321,
+        and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1509251466,
         "Unexpected PR author or repository",
     )
     check(
