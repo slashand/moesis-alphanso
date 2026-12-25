@@ -296,9 +296,11 @@ export function workspaceClient(account: Pick<AccountService, 'request'>) {
     machines: async (workspace?: string) => (await ask<{
       machines: Machine[]
     }>('GET', workspace ? `${at(workspace)}/machines` : '/v1/machines')).machines,
-    next: async (machine: string, key: string, projects: readonly PortableProjectIdentity[]) => (await ask<{
+    confirm: (machine: string, job: string, key: string, claim: string, start: boolean) =>
+      ask<null>('POST', `/v1/machines/${machine}/jobs/${job}/confirm`, { key, claim, start }),
+    next: async (machine: string, key: string, projects: readonly PortableProjectIdentity[], claim: string) => (await ask<{
       job: MachineJob | null
-    }>('POST', `/v1/machines/${machine}/next`, { key, projects })).job,
+    }>('POST', `/v1/machines/${machine}/next`, { key, projects, claim })).job,
     plan: (workspace: string, body: {
       project: string | null;
       title: string;

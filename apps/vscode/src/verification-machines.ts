@@ -1,5 +1,6 @@
 import { checkKey, checkStandings } from '@moesis/alphanso/project-workspace';
 import type { CheckStanding } from '@moesis/alphanso/project-workspace';
+import { createHmac, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import * as vscode from 'vscode';
 import type { AccountService } from './account.js';
@@ -22,7 +23,7 @@ const listeningKey = 'moesis.machines.listening.v1';
 const askingKey = 'moesis.machines.asking.v1';
 const unsentKey = 'moesis.machines.unsent.v1';
 const secretOf = (id: string) => `moesis.machine.${id}`;
-const interval = 20000;
+const receiverKey = 'moesis.machines.receiver.v1';
 const signedOut = new Set(['signed-out', 'not-signed-in']);
 
 /** This computer, registered for its owner's other editors or for one workspace. The key stays in secret storage. */
@@ -60,10 +61,17 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
   const changed = new vscode.EventEmitter<void>();
   const client = workspaceClient(account);
   let local: Local | undefined;
-  let polling = false;
+  let disposed = false;
+  let draining = false;
+  let requested = false;
+  let retry: NodeJS.Timeout | undefined;
+  let failures = 0;
+  let interruptions = 0;
+  let connectedAt = 0;
+  let epoch = 0;
   let problem = '';
   let listed: {
-    at: number;
+    epoch: number;
     view: {
       machines: (Machine & {
         workspaceName?: string
@@ -74,6 +82,21 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
   } | undefined;
 
   const registered = () => (context.globalState.get<Registered[]>(registeredKey) ?? []).filter(item => item.origin === account.site() && item.account === account.current().email);
+  const eligible = (machine: Registered) => {
+    const view = account.current();
+    return !disposed && vscode.workspace.isTrusted && view.state === 'entitled' && !view.viewAs?.unsure
+      && view.features.includes(machine.workspace ? 'machines.team' : 'machines.personal')
+      && registered().some(item => item.id === machine.id && item.account === machine.account && item.origin === machine.origin);
+  };
+  // A workspace nonce separates windows. It is not a credential; only a machine key can derive its claim.
+  async function claimFor(key: string) {
+    let nonce = context.workspaceState.get<string>(receiverKey);
+    if (!nonce) {
+      nonce = randomUUID();
+      await context.workspaceState.update(receiverKey, nonce);
+    }
+    return createHmac('sha256', key).update(nonce).digest('hex');
+  }
   const listening = () => context.globalState.get<boolean>(listeningKey) === true;
   /** Asking before each run is the default. Without it, only checks this developer approved here before can run. */
   const asking = () => context.globalState.get<boolean>(askingKey) !== false;
@@ -89,13 +112,19 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
   /** Report results the service has not confirmed. The first report of a run stands, so a repeat changes nothing. */
   async function deliver(): Promise<void> {
     for (const item of unsent()) {
+      const machine = registered().find(entry => entry.id === item.machine);
+      if (!machine || !eligible(machine))
+        continue;
       const key = await context.secrets.get(secretOf(item.machine));
+      if (!key || !eligible(machine))
+        continue;
       try {
-        if (key)
-          await client.report(item.machine, item.job, { key, outcome: item.outcome, milliseconds: item.milliseconds, detail: item.detail });
+        await client.report(item.machine, item.job, { key, outcome: item.outcome, milliseconds: item.milliseconds, detail: item.detail });
       } catch (failure) {
         // Signing in again can still deliver it.
-        if (!(failure instanceof ServiceRefusal) || !failure.decided || signedOut.has(failure.code!))
+        if (!(failure instanceof ServiceRefusal) || !failure.decided)
+          throw failure;
+        if (signedOut.has(failure.code!))
           return;
         // The machine or its plan ended. The service already records that run as without an outcome.
       }
@@ -108,8 +137,8 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
     if (local === work)
       local = undefined;
     listed = undefined;
-    await deliver();
     changed.fire();
+    wake();
   }
 
   /** The saved check a request names: the name the developer gave it, what it runs, or its label. */
@@ -118,6 +147,18 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
     const standings = checkStandings(scope.runs);
     const found = standings.find(item => names[item.key] === check) ?? standings.find(item => item.key === check) ?? standings.find(item => item.label === check);
     return found && (item => item.key === found.key);
+  }
+
+  async function confirm(work: Local, start: boolean) {
+    const key = await context.secrets.get(secretOf(work.machine.id));
+    if (!key || !listening() || !eligible(work.machine) || local !== work)
+      return false;
+    const revision = epoch;
+    const claim = await claimFor(key);
+    if (revision !== epoch || !eligible(work.machine) || !listening() || local !== work)
+      return false;
+    await client.confirm(work.machine.id, work.job.id, key, claim, start);
+    return revision === epoch && local === work && listening() && eligible(work.machine);
   }
 
   async function run(work: Local): Promise<void> {
@@ -131,6 +172,8 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
       const matches = named(scope, work.job.check);
       if (!matches)
         return await settle(work, 'declined', 'This check has not been approved on this computer. Run it there once first.');
+      if (!await confirm(work, true))
+        return await settle(work, 'declined', 'The registration or account changed before execution.');
       const [result] = await checkAgain(service, scope, matches, [], () => changed.fire());
       const moved = await sourceRevision(work.project.root);
       if (!result || moved.commit !== commit || moved.dirty)
@@ -144,12 +187,60 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
     }
   }
 
-  async function poll(): Promise<void> {
-    if (polling || local || !listening() || !registered().length || !vscode.workspace.isTrusted)
+  // Only a failed operation may schedule recovery. A quiet successful stream never creates a timer.
+  function recover(disconnected: boolean) {
+    if (disposed || retry || (!listening() && !unsent().length) || !registered().length)
       return;
-    polling = true;
+    const attempt = disconnected ? interruptions++ : failures++;
+    if (attempt >= 5)
+      return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      if (disposed || (!listening() && !unsent().length) || !registered().length)
+        return;
+      if (account.current().state !== 'service-unavailable')
+        return wake();
+      void account.recheck().then(view => {
+        if (view.state === 'service-unavailable')
+          recover(true);
+      }, () => recover(true));
+    }, 5000 * 2 ** attempt).unref();
+  }
+
+  function wake() {
+    if (disposed || !registered().some(eligible))
+      return;
+    clearTimeout(retry);
+    retry = undefined;
+    requested = true;
+    if (!draining)
+      void drain();
+  }
+
+  async function drain(): Promise<void> {
+    requested = false;
+    draining = true;
+    const revision = epoch;
     try {
       await deliver();
+      if (disposed || revision !== epoch || !listening() || !registered().some(eligible))
+        return;
+      if (local) {
+        const pending = local;
+        if (pending.state !== 'waiting')
+          return;
+        try {
+          if (await confirm(pending, false))
+            return;
+        } catch (failure) {
+          if (!(failure instanceof ServiceRefusal) || !failure.decided)
+            throw failure;
+        }
+        if (local !== pending || pending.state !== 'waiting')
+          return;
+        local = undefined;
+        changed.fire();
+      }
       // Work is taken only for projects in which this account may start some.
       const projects = (await service.projects()).filter(project => allowance.discovery(project) !== 'withheld').slice(0, 20);
       if (!projects.length)
@@ -165,19 +256,27 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
         problem = '';
         changed.fire();
       }
-      for (const machine of registered()) {
+      for (const machine of registered().filter(eligible)) {
         const key = await context.secrets.get(secretOf(machine.id));
-        const job = key ? await client.next(machine.id, key, sent).catch(async failure => {
+        if (!key || !listening() || revision !== epoch || !eligible(machine))
+          continue;
+        const claim = await claimFor(key);
+        if (revision !== epoch || !eligible(machine) || !listening())
+          return;
+        const job = await client.next(machine.id, key, sent, claim).catch(async failure => {
           if (!(failure instanceof ServiceRefusal) || failure.code !== 'machine-removed')
             throw failure;
           await unregister(machine.id);
           listed = undefined;
           changed.fire();
           return null;
-        }) : null;
+        });
+        if (revision !== epoch || !listening() || !eligible(machine))
+          return;
         const project = job && identities.get(job.project.digest);
         if (!job || !project)
           continue;
+        failures = 0;
         const work: Local = { machine, job, project, state: 'waiting' };
         local = work;
         changed.fire();
@@ -190,14 +289,19 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
           });
         return;
       }
+      failures = 0;
     } catch (failure) {
+      if (!(failure instanceof ServiceRefusal) || !failure.decided)
+        recover(false);
       const next = failure instanceof Error ? failure.message : 'Work could not be read.';
       if (next !== problem) {
         problem = next;
         changed.fire();
       }
     } finally {
-      polling = false;
+      draining = false;
+      if (requested && !disposed)
+        wake();
     }
   }
 
@@ -211,12 +315,17 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
     const status = await account.view();
     if (status.state === 'no-account' || status.state === 'signing-in' || status.state === 'checking')
       return { ...common, message: 'Sign in from the Moesis sidebar to use verification machines.' };
-    if (!listed || Date.now() - listed.at > 15000) {
+    if (status.state !== 'entitled' || status.viewAs?.unsure || !status.features.some(name => name === 'machines.personal' || name === 'machines.team'))
+      return { ...common, message: 'Verification machines require a current plan with machine access.' };
+    if (!listed || listed.epoch !== epoch) {
+      const revision = epoch;
       try {
         const [own, all, personal] = await Promise.all([client.machines(), client.workspaces(), account.has('machines.personal')]);
         const workspaces = all.filter(item => item.seated && item.features.includes('machines.team'));
         const within = await Promise.all(workspaces.map(async item => (await client.machines(item.id)).map(machine => ({ ...machine, workspaceName: item.name }))));
-        listed = { at: Date.now(), view: { machines: [...own, ...within.flat()], workspaces, personal } };
+        if (revision !== epoch)
+          return { ...common, message: 'Machine access changed. Refresh to see the current machines.' };
+        listed = { epoch, view: { machines: [...own, ...within.flat()], workspaces, personal } };
       } catch (failure) {
         if (!(failure instanceof ServiceRefusal))
           throw failure;
@@ -240,6 +349,7 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
         const { id, key } = await client.addMachine({ name, environment: `${platform} ${process.arch}`, workspace });
         await context.secrets.store(secretOf(id), key);
         await context.globalState.update(registeredKey, [...context.globalState.get<Registered[]>(registeredKey) ?? [], { id, account: email, name, origin: account.site(), workspace }]);
+        wake();
         return `${name} is registered. It takes no work until you turn that on here.`;
       }
       case 'machineRemove':
@@ -249,10 +359,14 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
             throw failure;
         });
         await unregister(request.machine);
+        if (local?.machine.id === request.machine && local.state === 'waiting')
+          local = undefined;
         return 'Removed. Work that waited for it was cancelled.';
       case 'machineListen':
         await context.globalState.update(listeningKey, request.on);
-        void poll();
+        if (!request.on && local?.state === 'waiting')
+          await settle(local, 'declined', 'Listening was turned off.');
+        wake();
         return undefined;
       case 'machineAsk':
         await context.globalState.update(askingKey, request.on);
@@ -292,15 +406,56 @@ export function verificationMachines(context: vscode.ExtensionContext, account: 
         await shared.setCheckName(scope.chosen.identity, request.check, request.name.trim());
         return 'Saved.';
       case 'machineRefresh':
-        void poll();
+        wake();
         return undefined;
     }
   }
 
-  const timer = setInterval(() => void poll(), interval);
-  timer.unref?.();
-  context.subscriptions.push(changed, { dispose: () => clearInterval(timer) });
-  return { changed: changed.event, handle, model, poll };
+  let last = account.current();
+  if (last.state === 'entitled')
+    connectedAt = Date.now();
+  function accessChanged() {
+    const current = account.current();
+    if (last.state === current.state && last.email === current.email && last.plan === current.plan
+      && last.viewAs?.unsure === current.viewAs?.unsure && last.features.join() === current.features.join())
+      return;
+    last = current;
+    epoch++;
+    listed = undefined;
+    clearTimeout(retry);
+    retry = undefined;
+    if (current.state === 'service-unavailable') {
+      if (connectedAt && Date.now() - connectedAt > 120000)
+        interruptions = 0;
+      connectedAt = 0;
+      recover(true);
+    } else if (current.state === 'entitled') {
+      connectedAt = Date.now();
+      failures = 0;
+      wake();
+    }
+    if (local?.state === 'waiting' && current.state !== 'checking' && !eligible(local.machine)) {
+      local = undefined;
+      changed.fire();
+    }
+  }
+  context.subscriptions.push(changed, account.changed(accessChanged),
+    vscode.window.onDidChangeWindowState(state => {
+      // Long outages stop timed retries. Returning to this disconnected editor is a recovery signal.
+      if (state.focused && !retry && interruptions >= 5 && listening() && registered().length
+        && account.current().state === 'service-unavailable')
+        void account.recheck().catch(() => undefined);
+    }),
+    vscode.workspace.onDidGrantWorkspaceTrust(wake), vscode.workspace.onDidChangeWorkspaceFolders(wake),
+    { dispose() {
+      disposed = true;
+      clearTimeout(retry);
+    } });
+  if (last.state === 'service-unavailable')
+    recover(true);
+  else
+    wake();
+  return { changed: changed.event, handle, model };
 }
 
 export type VerificationMachines = ReturnType<typeof verificationMachines>;

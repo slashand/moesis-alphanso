@@ -599,6 +599,7 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
   const projectWorkspace = registerProjectWorkspace(context, projectService, composer, workbenchAccount.managed, shared, work, {
     scope, workflow: project => plans?.workflow(project),
     handoffs: () => handoffs, intelligence: facts, pictures: workbenchAccount.pictures, plan: workbenchAccount.current, viewAs: workbenchAccount.viewAs,
+    loadChoices: (workbenchAccount as { loadChoices?(): Promise<void> }).loadChoices,
     savedAnswers: () => {
       const home = projectService.homes().alphanso.path;
       return savedAnswers = savedAnswers?.home === home ? savedAnswers : new SavedAnswerStore(home);

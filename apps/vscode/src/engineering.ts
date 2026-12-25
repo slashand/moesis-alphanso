@@ -569,7 +569,9 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
   async function handle(request: EngineeringRequest): Promise<void> {
     if (request.type === 'ready')
       return;
-    const access = editorAccess(account.current());
+    const protectedRequest = request.type === 'tab' && ['architecture', 'shared', 'machines', 'history', 'costs'].includes(request.tab)
+      || isSharedRequest(request) || isMachineRequest(request) || request.type.startsWith('profiles');
+    const access = editorAccess(protectedRequest ? await account.view(true) : account.current());
     if (request.type === 'tab') {
       if (!access.tabs.includes(request.tab))
         throw new Error('This section is unavailable for the current plan.');
@@ -595,7 +597,7 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
     }
     if (isSkillsRequest(request)) {
       // The plan is read at the moment of the request, so a grant that ended is never used.
-      notice = await adapter.skills.handle(request, skillGrants(account.current())) ?? '';
+      notice = await adapter.skills.handle(request, skillGrants(request.type === 'skillRestore' || request.type === 'skillReplaceCopy' ? await account.view(true) : account.current())) ?? '';
       return;
     }
     const chosen = await service.project(identity);

@@ -208,7 +208,7 @@ type Request =
     role?: ViewRole
   }
   | {
-    type: 'agentTerminal' | 'newObjective'
+    type: 'accountChoices' | 'agentTerminal' | 'newObjective'
   }
   | {
     type: 'project';
@@ -261,6 +261,8 @@ function decodeRequest(value: unknown): Request | undefined {
       return decodePreview(message);
     case 'composerMenu':
       return decodeComposerMenu(message);
+    case 'accountChoices':
+      return { type: 'accountChoices' };
     case 'accountView':
       return decodeViewChoice(message);
     case 'work':
@@ -464,6 +466,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
   pictures(): Pictures;
   scope(): string;
   workflow: AgentPlans['workflow'];
+  /** Refresh the selector, without changing any authorization. */
+  loadChoices?(): Promise<void>;
   /** The account as it is known now. */
   plan(): AccountView;
   /** Sees Moesis as a plan or a member has it. The service decides who may. */
@@ -1119,6 +1123,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       switch (request.type) {
         case 'ready':
           return;
+        case 'accountChoices':
+          return links.loadChoices?.();
         case 'accountView':
           return links.viewAs(request.id, request.role);
         case 'work':

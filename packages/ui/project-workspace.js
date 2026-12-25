@@ -981,6 +981,8 @@
 
   function openPlan(open, refocus = false) {
     planOpen = open;
+    if (open && model.plan?.choices)
+      post({ type: 'accountChoices' });
     renderHeader();
     if (open)
       document.querySelector('#plan-menu [aria-pressed="true"], #plan-menu button')?.focus();
