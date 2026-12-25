@@ -12,8 +12,8 @@ Moesis is a VS Code extension for reviewing work by developers and coding agents
 
 | If you want to | Start here |
 | --- | --- |
-| Use Moesis | Install the extension in VS Code 1.121 or later. Marketplace release **26.1222.2** supports local work with your own agent or provider without a Moesis account. Your agent or provider may require sign-in and charge for use. |
-| Review the source | This repository contains the **26.1222.2** source edition. See [what the build includes](docs/build.md#scope) and the [ownership terms](LICENSE.txt). |
+| Use Moesis | [Install the latest release from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=slashand.moesis). You can work locally without a Moesis account. Your agent or provider may require sign-in and charge for use. |
+| Review the source | Choose a [source tag](https://github.com/slashand/moesis-alphanso/tags) to inspect a specific revision. See [what the build includes](docs/build.md#scope) and the [ownership terms](LICENSE.txt). |
 
 ## Try it in a project you know
 
@@ -34,7 +34,7 @@ That December 2026 investigation covered 24 selected source files and used contr
 
 ## Source edition
 
-This source edition is based on **26.1222.2**. Free local work is available in every trusted project without a Moesis account. Sign in for account-connected features. This checkout includes the client code, not the hosted services or the Marketplace packaging tools.
+This repository contains the client code for review. It does not include the hosted services or the tools used to package the Marketplace extension. Source updates are reviewed separately, so the latest source tag may differ from the latest Marketplace release.
 
 Both composers support file references and local picture analysis. Open **Evidence → Context** to inspect a direct request. Automatic Alphanso context starts on for every plan and respects a saved **Off** preference. Authorized developers can build Alphanso independently.
 
