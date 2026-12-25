@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -615,6 +616,7 @@ export async function askModel(access: ModelAccess, request: ModelRequest, reade
     if (signal.aborted)
       throw new ModelFailure('not-sent', 'You stopped it.');
     const decoder = style.decoder(reader);
+    channel('moesis.transport').publish('provider-request');
     const answering = transport(address, {
       method: 'POST', redirect: 'error', body: prepared ? prepared.take() : serializeModelRequest(access, request), signal: AbortSignal.any([signal, silence.signal]),
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', ...modelHeaders(access.style, access.key) }
