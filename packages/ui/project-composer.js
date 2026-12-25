@@ -545,13 +545,22 @@ window.moesisComposer = function(page) {
 
   /** Follows what is typed: an @ opens the list of files above the text, and everything after it narrows the list. */
   let serial = 0, previewTimer, pendingDraft, previewResult;
+  let composing = false, disabled = false, previewScope;
+  const hiddenQuestions = new Set();
+  function composition(active) {
+    composing = active;
+    predict();
+  }
   function predict() {
     const ticket = ++serial;
     const identity = project();
     clearTimeout(previewTimer);
+    const nextScope = JSON.stringify([identity, destination()?.session]);
+    if (nextScope !== previewScope || !field()?.value) hiddenQuestions.clear();
+    previewScope = nextScope;
     pendingDraft = field()?.value ?? '';
     displayPreview();
-    if (identity && pendingDraft.trim())
+    if (identity && !composing && pendingDraft.trim())
       previewTimer = setTimeout(() => post({ type: 'contextPreview', serial: ticket, project: identity, text: pendingDraft }), 320);
   }
 
@@ -559,6 +568,41 @@ window.moesisComposer = function(page) {
     if (message && (serial !== message.serial || project() !== message.project || field()?.value !== pendingDraft))
       return;
     previewResult = message;
+    const list = document.getElementById('verification-questions');
+    if (list && list.rendered !== message) {
+      list.rendered = message;
+      list.replaceChildren();
+      const live = () => !disabled && !composing && list.isConnected && message && message.serial === serial &&
+        field()?.value === pendingDraft && previewScope === JSON.stringify([project(), destination()?.session]);
+      const button = (label, action) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'link';
+        el.textContent = label;
+        el.onclick = () => { if (live()) action(); };
+        return el;
+      };
+      if (live()) for (const item of (message.suggestions ?? []).slice(0, 3)) {
+        if (hiddenQuestions.has(item.id)) continue;
+        const row = document.createElement('div');
+        const reason = document.createElement('p');
+        reason.hidden = true;
+        reason.textContent = item.reason;
+        const review = button('Review', () => {
+          reason.hidden = !reason.hidden;
+          review.setAttribute('aria-expanded', String(!reason.hidden));
+        });
+        review.setAttribute('aria-expanded', 'false');
+        row.append(item.question + ' ', review, ' ', button('Dismiss', () => {
+          hiddenQuestions.add(item.id);
+          row.remove();
+          if (list.childElementCount === 1) list.hidden = true;
+        }), reason);
+        list.append(row);
+      }
+      list.hidden = !list.childElementCount;
+      if (!list.hidden) list.append(button('Disable for this view', () => { disabled = true; list.hidden = true; }));
+    }
     const target = document.getElementById('context-preview');
     if (!target)
       return;
@@ -697,14 +741,16 @@ window.moesisComposer = function(page) {
   /** Call after every new model: what belonged to another project is put away. */
   function sync() {
     refs.sync();
-    if (project() === scope) {
+    if (project() === scope && pendingDraft === field()?.value &&
+        previewScope === JSON.stringify([project(), destination()?.session])) {
       if (previewResult)
         displayPreview(previewResult);
       place();
       return;
     }
-    scope = project();
     predict();
+    if (project() === scope) return;
+    scope = project();
     clearTimeout(question?.timer);
     asWritten = attachment = attaching = dismissed = question = unanswered = warnedAbout = undefined;
     message = '';
@@ -754,6 +800,6 @@ window.moesisComposer = function(page) {
     get files() {
       return refs.count;
     },
-    attach, close, displayPreview, error: refs.error, key, open, place, predict, send, sync, typed
+    attach, close, composition, displayPreview, error: refs.error, key, open, place, predict, send, sync, typed
   };
 };

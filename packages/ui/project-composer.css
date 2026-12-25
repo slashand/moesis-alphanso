@@ -117,3 +117,8 @@ body.vscode-high-contrast .composer-row.active, body.vscode-high-contrast-light 
 .composer-review-keep:disabled { opacity: .5; cursor: default; }
 .composer-review :is(button, select, textarea, input):focus-visible { outline: 1px solid var(--vscode-focusBorder, currentColor); outline-offset: 1px; }
 @media (forced-colors: active) { .composer-issues { border: 1px solid CanvasText; } .composer-review-keep, .composer-review-button { border: 1px solid ButtonText; } }
+
+#verification-questions { grid-column: 1 / -1; max-height: 8em; overflow: auto; overflow-wrap: anywhere;
+  font-size: .92em; line-height: 1.45; color: var(--vscode-descriptionForeground); user-select: text; }
+#verification-questions button { font: inherit; padding: 1px 4px; color: var(--vscode-textLink-foreground); }
+#verification-questions p { margin: 2px 0 4px; }
