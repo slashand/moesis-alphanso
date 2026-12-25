@@ -15,6 +15,7 @@ export type ComposerMenuRequest = {
   query: string;
   ticket: number;
   /** The agent or permission the developer picked. Without one, the choices are listed. */
+  revision?: number;
   choice?: string
 };
 
@@ -33,6 +34,8 @@ export type ComposerMenuReply = {
   ticket: number;
   error?: string;
   file?: Omit<ProjectAttachment, 'project'>;
+  revision?: number;
+  partial?: boolean;
   items?: readonly ComposerMenuItem[];
   /**
    * A file that the developer picked and that is no saved source of this project: one from elsewhere on this computer,
@@ -66,7 +69,9 @@ export function decodeComposerMenu(message: Record<string, unknown>): ComposerMe
     return undefined;
   if (choice !== undefined && (typeof choice !== 'string' || !choice || choice.length > 120))
     return undefined;
-  return { type: 'composerMenu', kind, project, query, ticket: Number(ticket), choice };
+  if (message.revision !== undefined && !Number.isSafeInteger(message.revision))
+    return undefined;
+  return { type: 'composerMenu', kind, project, query, ticket: Number(ticket), choice, revision: message.revision as number | undefined };
 }
 
 /**
@@ -120,8 +125,8 @@ export type MenuOwner = {
  * Serves the menus of both composers. An agent belongs to the page that asks, and its permission modes are the agent's own.
  * Choosing one sends no message and approves nothing.
  */
-export async function composerMenu(request: ComposerMenuRequest, chosen: WorkspaceProject | undefined, composer: ComposerService, service: ProjectSessionService, owner?: MenuOwner): Promise<ComposerMenuReply> {
-  const reply = (content: Omit<ComposerMenuReply, 'ticket' | 'type'>): ComposerMenuReply => ({ type: 'composerMenu', ticket: request.ticket, ...content });
+export async function composerMenu(request: ComposerMenuRequest, chosen: WorkspaceProject | undefined, composer: ComposerService, service: ProjectSessionService, owner?: MenuOwner, progress?: (reply: ComposerMenuReply) => void): Promise<ComposerMenuReply> {
+  const reply = (content: Omit<ComposerMenuReply, 'ticket' | 'type'>): ComposerMenuReply => ({ type: 'composerMenu', ticket: request.ticket, revision: composer.revision(), ...content });
   if (!chosen || chosen.identity !== request.project)
     return reply({ error: 'Another project is open now.' });
   if (!vscode.workspace.isTrusted)
@@ -133,17 +138,25 @@ export async function composerMenu(request: ComposerMenuRequest, chosen: Workspa
       return reply({ items: (await composer.suggest(chosen, request.query)).map(item => ({ kind: item.kind, path: item.path, self: Boolean(item.self) })) });
     const asked = owner?.profile ?? { conversation: `${chosen.identity}/sidebar` };
     if (request.choice !== undefined) {
+      if (request.revision !== undefined && request.revision !== composer.revision())
+        return reply({ error: 'The choices changed. Open this menu again.' });
       if (request.kind === 'permission')
         await composer.choosePermission(chosen, asked, request.choice);
       else if (owner)
         await owner.choose(request.choice);
       else
         await composer.select(chosen.identity, { profileId: request.choice });
+      if (request.choice === 'connect' && request.kind === 'permission')
+        return reply({ items: await composer.permissionRows(chosen, asked) });
       return reply({ saved: true });
     }
     const needle = request.query.trim().toLowerCase();
-    const offered = request.kind === 'permission' ? await composer.permissionRows(chosen, asked) : await composer.rows((await composer.selection(chosen.identity, asked)).profileId);
-    return reply({ items: offered.filter(item => item.label.toLowerCase().includes(needle)) });
+    const offered = request.kind === 'permission' ? await composer.permissionRows(chosen, asked, request.ticket)
+      : await composer.menuRows(chosen, asked, request.ticket, progress && (items => progress(reply({ items, partial: true }))));
+    return reply({
+      items: offered.filter(item => item.label.toLowerCase().includes(needle) ||
+        item.group === 'Your providers' && item.detail.toLowerCase().includes(needle))
+    });
   } catch (error) {
     return reply({ error: error instanceof WorkRefusal || error instanceof AgentFailure ? error.message : 'This list could not be read. Try again.' });
   }

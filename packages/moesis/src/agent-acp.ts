@@ -141,7 +141,7 @@ type OpenSession = {
   live: boolean;
   generation?: Set<string>;
   prompt?: string;
-  mode(id: string): void
+  update(value: Record<string, unknown>): void
 };
 
 /** Connects to an agent that speaks the Agent Client Protocol. The agent reads and writes files itself, under its own rules. */
@@ -158,9 +158,10 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
     const session = open.get(String(sessionId));
     if (method !== 'session/update' || !session)
       return;
-    const event = eventOf(record(update));
-    if (event?.type === 'mode')
-      session.mode(event.mode);
+    const value = record(update);
+    if (value.sessionUpdate === 'config_option_update' || value.sessionUpdate === 'current_mode_update')
+      return session.update(value);
+    const event = eventOf(value);
     // Some agents first repeat a conversation that goes on. The page has it already.
     if (event && (session.live || event.type === 'mode' || event.type === 'usage'))
       session.handler.event(event);
@@ -256,14 +257,15 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
 
   async function begin({ cwd: folder, resume, tools }: AgentSessionOptions, handler: AgentHandler) {
     const mcpServers = tools.map(({ args, command, env, name }) => ({ name, command, args, env: Object.entries(env).map(([key, value]) => ({ name: key, value })) }));
-    const going = 'resume' in record(capabilities.sessionCapabilities) ? 'session/resume' : capabilities.loadSession === true ? 'session/load' : undefined;
+    const going = record(capabilities.sessionCapabilities).resume != null ? 'session/resume' : capabilities.loadSession === true ? 'session/load' : undefined;
     if (resume && going) {
-      open.set(resume, { handler, live: false, mode: () => undefined });
+      const updates: Record<string, unknown>[] = [];
+      open.set(resume, { handler, live: false, update: value => updates.push(value) });
       try {
-        return { body: record(await peer.call(going, { sessionId: resume, cwd: folder, mcpServers }, answerMs)), continued: true, id: resume };
+        return { body: record(await peer.call(going, { sessionId: resume, cwd: folder, mcpServers }, answerMs)), continued: true, id: resume, updates };
       } catch (error) {
         open.delete(resume);
-        if (error instanceof AgentRefusal && error.code === signInNeeded || error instanceof AgentClosed)
+        if (!(error instanceof AgentRefusal) || error.code !== -32002)
           throw error;
         // The agent no longer has that conversation. A new one starts, and the page says so.
       }
@@ -272,39 +274,80 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
     const id = text(body.sessionId, 400);
     if (!id)
       throw new AgentFailure('incompatible', `${label} started a conversation without an identity. Update the agent.`);
-    return { body, continued: false, id };
+    return { body, continued: false, id, updates: [] };
   }
 
   return {
     agent, closed: peer.closed,
     dispose: () => peer.dispose(),
     async open(options, handler): Promise<AgentSession> {
-      const { body, continued, id } = await begin(options, handler).catch((error: unknown) => {
+      const { body, continued, id, updates } = await begin(options, handler).catch((error: unknown) => {
         throw explain(label, error);
       });
-      const { availableModes, currentModeId } = record(body.modes);
-      const modes: AgentMode[] = list(availableModes).map(record).map(item => {
-        const name = text(item.name, 100) ?? String(item.id);
-        const unrestricted = /^(?:yolo|bypass[-_ ]?permissions?)$/i.test(String(item.id)) || /^yolo$/i.test(name);
-        return unrestricted ? { id: String(item.id), label: 'Full access', detail: `Approves every tool without asking. ${label} calls this mode ${name}.` }
-          : { id: String(item.id), label: name, detail: text(item.description, 400) };
-      });
-      let mode = text(currentModeId);
+      const legacy = record(body.modes);
+      const models = record(body.models);
+      let model = text(list(models.availableModels).map(record).find(item => item.modelId === models.currentModelId)?.name, 200) ?? text(models.currentModelId, 200);
+      let modes: AgentMode[] = [];
+      let mode: string | undefined;
+      let configId: string | undefined;
+      let configured = false;
+      let revision = 0;
+      let changing = false;
+      function readModes(values: unknown, current: unknown, field: 'id' | 'value') {
+        const seen = new Set<string>();
+        modes = list(values).map(record).flatMap(item => Array.isArray(item.options) ? item.options.map(record) : [item]).flatMap(item => {
+          const id = text(item[field], 110);
+          if (!id || id !== item[field] || seen.has(id))
+            return [];
+          seen.add(id);
+          const name = text(item.name, 100) ?? id;
+          const unrestricted = /^(?:yolo|bypass[-_ ]?permissions?)$/i.test(id) || /^yolo$/i.test(name);
+          return [{ id, label: unrestricted ? 'Full access' : name, detail: unrestricted ?
+            `Approves every tool without asking. ${label} calls this mode ${name}.` : text(item.description, 400) }];
+        });
+        mode = modes.find(item => item.id === current)?.id;
+      }
+      function configure(values: unknown) {
+        configured = true;
+        const items = list(values).map(record).filter(item => item.type === 'select');
+        const setting = items.find(item => item.category === 'mode');
+        configId = text(setting?.id, 200);
+        readModes(configId ? setting?.options : [], setting?.currentValue, 'value');
+        const selector = items.find(item => item.category === 'model');
+        model = text(selector?.currentValue, 200);
+      }
+      if (Array.isArray(body.configOptions))
+        configure(body.configOptions);
+      else
+        readModes(legacy.availableModes, legacy.currentModeId, 'id');
       const session: OpenSession = {
-        handler, live: false, mode(next) {
-          mode = next;
+        handler, live: false, update(value) {
+          if (value.sessionUpdate === 'config_option_update' && Array.isArray(value.configOptions))
+            configure(value.configOptions);
+          else if (!configured && value.sessionUpdate === 'current_mode_update')
+            mode = modes.find(item => item.id === value.currentModeId)?.id;
+          else
+            return;
+          revision++;
+          handler.event({ type: 'mode', mode: mode ?? '' });
         }
       };
       if (open.get(id)?.live)
         throw new AgentFailure('failed', 'This session already owns a run. Review it in the original session.');
       open.set(id, session);
-      const { availableModels, currentModelId } = record(body.models);
-      const model = list(availableModels).map(record).find(item => item.modelId === currentModelId);
+      for (const update of updates)
+        session.update(update);
       return {
         inputWindow: qwen ? 'pull' : undefined,
         // The agent says in its first answer whether a prompt may hold a picture.
         pictures: record(capabilities.promptCapabilities).image === true,
-        id, continued, model: text(model?.name, 200) ?? text(currentModelId, 200), modes,
+        id, continued,
+        get model() {
+          return model;
+        },
+        get modes() {
+          return modes;
+        },
         get mode() {
           return mode;
         },
@@ -335,8 +378,31 @@ export async function connectAcp(definition: AgentDefinition, cwd: string, clien
           }
         },
         async setMode(next) {
-          await peer.call('session/set_mode', { sessionId: id, modeId: next }, answerMs);
-          mode = next;
+          if (changing || open.get(id) !== session || !modes.some(item => item.id === next))
+            throw new AgentFailure('failed', 'This mode is no longer available.');
+          changing = true;
+          const before = revision;
+          try {
+            if (configId) {
+              const response = record(await peer.call('session/set_config_option', { sessionId: id, configId, value: next }, answerMs));
+              if (!Array.isArray(response.configOptions))
+                throw new AgentFailure('failed', 'The agent did not confirm this mode.');
+              if (revision === before)
+                configure(response.configOptions);
+            } else {
+              await peer.call('session/set_mode', { sessionId: id, modeId: next }, answerMs);
+              if (revision === before)
+                mode = next;
+            }
+            if (mode !== next || open.get(id) !== session)
+              throw new AgentFailure('failed', 'The agent did not confirm this mode.');
+          } catch (error) {
+            if (error instanceof AgentRefusal && error.code === signInNeeded)
+              throw new AgentFailure('sign-in', signInAdvice(label));
+            throw new AgentFailure('failed', 'Mode change not confirmed. Check the active session.');
+          } finally {
+            changing = false;
+          }
         },
         async stop() {
           if (open.get(id) === session && session.live && session.generation) {

@@ -83,6 +83,7 @@ export function registerGuide(context: vscode.ExtensionContext, ask: (draft: str
     const at = typeof page === 'string' ? { page, ...typeof section === 'string' ? { section } : {} } : undefined;
     if (type === 'ready') {
       const { pages, site } = await read();
+      place = await known(place);
       await panel?.webview.postMessage({ type: 'guide', pages, place, site });
     } else if (type === 'at' && at)
       place = await known(at);
@@ -108,19 +109,22 @@ export function registerGuide(context: vscode.ExtensionContext, ask: (draft: str
   }
 
   async function open(requested: Place = { page: 'index' }): Promise<void> {
-    place = await known(requested);
-    if (!panel)
+    if (!panel) {
+      // Validate the destination when the webview is ready, not while restoring the editor.
+      place = requested;
       attach(vscode.window.createWebviewPanel(viewType, 'Moesis Guide', vscode.ViewColumn.Active, { enableFindWidget: true, retainContextWhenHidden: true }));
-    else
-      await panel.webview.postMessage({ type: 'go', place });
-    panel!.reveal();
+    } else {
+      place = await known(requested);
+      await panel?.webview.postMessage({ type: 'go', place });
+    }
+    panel?.reveal();
   }
 
   context.subscriptions.push(
     vscode.commands.registerCommand('moesis.guide.open', (page?: unknown, section?: unknown) => open({ page: typeof page === 'string' ? page : 'index', ...typeof section === 'string' ? { section } : {} })),
     vscode.window.registerWebviewPanelSerializer(viewType, {
       async deserializeWebviewPanel(restored, state: Partial<Place> | undefined) {
-        place = await known({ page: String(state?.page ?? 'index'), section: typeof state?.section === 'string' ? state.section : undefined });
+        place = { page: String(state?.page ?? 'index'), section: typeof state?.section === 'string' ? state.section : undefined };
         attach(restored);
       }
     })

@@ -9,6 +9,7 @@
   let site = '';
   let place = { page: 'index' };
   let found = -1;
+  let index;
 
   const escape = value => String(value).replace(/[&<>"']/g, sign => `&#${sign.charCodeAt(0)};`);
   const pageOf = slug => pages.find(item => item.slug === slug);
@@ -17,15 +18,14 @@
   function search(text) {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     const phrase = words.join(' ');
-    const rank = (name, body) => {
-      const title = name.toLowerCase();
-      const all = `${title} ${body.toLowerCase()}`;
-      return !words.every(word => all.includes(word)) ? 0 : title === phrase ? 5 : title.startsWith(phrase) ? 4 : words.every(word => title.includes(word)) ? 3 : 1;
-    };
-    return pages.flatMap(page => [
-      { page: page.slug, title: page.title, where: page.section, rank: rank(`${page.title}`, `${page.label} ${page.description}`) },
-      ...page.headings.map(item => ({ page: page.slug, section: item.id, title: item.text, where: page.title, rank: rank(item.text, item.body) }))
-    ]).filter(item => item.rank).sort((left, right) => right.rank - left.rank).slice(0, 12);
+    // Only the first real query pays to normalize the shipped text.
+    index ??= pages.flatMap(page => [
+      { page: page.slug, title: page.title, where: page.section, body: page.label + ' ' + page.description },
+      ...page.headings.map(item => ({ page: page.slug, section: item.id, title: item.text, where: page.title, body: item.body }))
+    ]).map(item => ({ ...item, name: item.title.toLowerCase(), all: (item.title + ' ' + item.body).toLowerCase() }));
+    return index.filter(item => words.every(word => item.all.includes(word))).map(item => ({
+      ...item, rank: item.name === phrase ? 5 : item.name.startsWith(phrase) ? 4 : words.every(word => item.name.includes(word)) ? 3 : 1
+    })).sort((left, right) => right.rank - left.rank).slice(0, 12);
   }
 
   function rail() {
@@ -46,6 +46,8 @@
         <nav class="steps" aria-label="Previous and next">${step(pages[at - 1], 'Previous', 'previous')}${step(pages[at + 1], 'Next', 'next')}</nav></article>
         <aside aria-label="On this page"><h2>On this page</h2>${page.headings.filter(item => item.level === 2).map(item => `<a href="#${page.slug}/${item.id}" data-page="${page.slug}" data-section="${item.id}">${escape(item.text)}</a>`).join('')}</aside></main>`;
     for (const image of app.querySelectorAll('article img[data-image]')) {
+      image.loading = 'lazy';
+      image.decoding = 'async';
       image.src = `${images}/${image.dataset.image}`;
       const button = document.createElement('button');
       button.type = 'button';
@@ -152,6 +154,7 @@
   window.addEventListener('message', ({ data }) => {
     if (data?.type === 'guide') {
       ({ pages, site } = data);
+      index = undefined;
       go(data.place, false);
     } else if (data?.type === 'go')
       go(data.place);

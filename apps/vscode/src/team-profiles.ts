@@ -32,6 +32,7 @@ type Kept = {
 
 /** A shared profile that a composer can offer. `agentId` names the agent that it asks for. */
 export type TeamProfileView = {
+  expires?: number;
   id: string;
   name: string;
   team: string;
@@ -248,11 +249,14 @@ export function teamProfiles(context: vscode.ExtensionContext, account: AccountS
       return `${catalog.profiles.length} ${catalog.profiles.length === 1 ? 'profile' : 'profiles'} of ${team} added.`;
     },
     /** Profiles that are valid now, for the composers. */
-    async profiles(): Promise<TeamProfileView[]> {
-      void refresh().catch(() => undefined);
+    async profiles(update = true): Promise<TeamProfileView[]> {
+      if (update)
+        void refresh().catch(() => undefined);
       return kept().flatMap(item => {
         try {
-          return open(item).profiles.map(profile => ({
+          const catalog = open(item);
+          return catalog.profiles.map(profile => ({
+            expires: catalog.expires,
             id: short(`${item.key}/${profile.id}`), name: profile.name, team: item.organization ? `${item.organization.name} · ${item.team.name}` : item.team.name, agentId: profile.runtime.toLowerCase(), runtime: profile.runtime, detail: `${signIns[profile.source]} · alias ${profile.alias}`
           }));
         } catch {

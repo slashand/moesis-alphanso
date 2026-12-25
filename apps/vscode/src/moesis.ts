@@ -578,7 +578,8 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
   const providers = ownProviders(context, { read: () => store.read(), transact }, skills);
   const models = ownModels(context, providers, projectService);
   const scope = () => activityScope(vscode.env.machineId, workbenchAccount.current());
-  const composer = composerService(context, projectService, { scope, tools: tools.server, team: async () => access().teams ? team.profiles() : [], models });
+  const composer = composerService(context, projectService, { scope, tools: tools.server, team: async () => access().teams ? team.profiles(false) : [], models });
+  context.subscriptions.push(team.changed(composer.invalidate), workbenchAccount.changed(composer.invalidate));
   composing = composer;
   projectPolicy = async () => {
     const chosen = await projectService.project();
