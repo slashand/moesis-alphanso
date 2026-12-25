@@ -372,7 +372,7 @@
   const costs = () => [coding.comparison(), workspace.managed(model.managed)];
 
   // ---------- Page ----------
-  function draw(focus, typing = false) {
+  function draw(focus, typing = false, incoming = false) {
     const caret = typing ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : undefined;
     const active = focus ?? document.activeElement?.id;
     const scroll = document.querySelector('main')?.scrollTop ?? 0;
@@ -393,7 +393,7 @@
     }, tabs);
     const views = { overview, wiki, architecture, checks, agents: coding.agents, skills, providers, shared: workspace.shared, machines: workspace.machines, history, reports, costs };
     const work = model?.project && window.moesisWork.notice(model.work, model.project, (action, project) => vscode.postMessage({ type: 'work', action, project }));
-    const body = !model ? [] : !model.trusted ? [empty('Trust this workspace to let Moesis read its projects.')] : model.tab === 'providers' && model.providers ? views.providers() : model.tab === 'skills' && model.skills ? views.skills() : !model.project ? [model.error ? undefined : empty('Open a project folder to keep engineering records.')]
+    const body = !model ? [] : !model.trusted ? [empty('Trust this workspace to let Moesis read its projects.')] : model.tab === 'providers' && model.providers ? views.providers(incoming) : model.tab === 'skills' && model.skills ? views.skills() : !model.project ? [model.error ? undefined : empty('Open a project folder to keep engineering records.')]
       : model.withheld ? [empty('This section compares saved records with the project’s files, which are read only for your active Free project. Reports, investigations and everything else you saved stay here to read.')]
         : Object.hasOwn(views, model.tab) && (model.tab === 'costs' || model[model.tab]) ? views[model.tab](model[model.tab]) : [];
     app.replaceChildren(
@@ -418,7 +418,7 @@
     const tab = typeof incoming?.tab === 'string' && Object.hasOwn(sections, incoming.tab) ? incoming.tab : 'overview';
     model = { ...incoming, tab };
     waiting = false;
-    draw();
+    draw(undefined, false, true);
     if (selection && document.activeElement?.id === typed.id)
       document.activeElement.setSelectionRange(...selection);
     if (previousTab !== tab)

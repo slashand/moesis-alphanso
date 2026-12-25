@@ -94,6 +94,8 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
       const own = await models.find(id.slice(ownProfileId('').length));
       if (!own)
         throw new AgentFailure('missing', 'That profile was removed or turned off. Choose another one.');
+      if (!own.available)
+        throw new AgentFailure('missing', own.detail);
       return { id, label: own.label, key: JSON.stringify([scope(), id, root, providerRevision, own.mode, own.detail]), connect: async () => models.connect(own, root, client) };
     }
     const agent = await find(id);
@@ -151,7 +153,13 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
   }
 
   let providerRevision = 0;
-  context.subscriptions.push(models.changed(() => { providerRevision++; }));
+  context.subscriptions.push(models.changed(() => {
+    providerRevision++;
+    // A new connection will use the saved model and mode, not the previous session's override.
+    for (const [key, open] of ready)
+      if (open.agent.id.startsWith(ownProfileId('')) && !open.listener)
+        ready.delete(key);
+  }));
 
   const timer = setInterval(() => void tidy(), 5 * 60_000);
   context.subscriptions.push(changed, {

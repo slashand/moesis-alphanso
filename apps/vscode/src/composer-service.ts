@@ -2,6 +2,8 @@ import { join } from 'node:path';
 import { suggest as suggestMentions } from '@moesis/alphanso/project-mentions';
 import type { ProjectSession, ProjectSessionStrategy } from '@moesis/alphanso/project-workspace';
 import { AgentFailure } from '@moesis/moesis/agents';
+import { ownModes } from '@moesis/moesis/own-model';
+import type { OwnMode } from '@moesis/moesis/own-model';
 import { clientHome } from '@moesis/moesis/client-home';
 import * as vscode from 'vscode';
 import { codingAgents, ownProfileId } from './coding-agents.js';
@@ -32,6 +34,10 @@ type Selection = {
   /** The coding agent that receives the messages. Absent for `local` and while none is here. */
   agentId?: string;
   problem?: string;
+  direct?: {
+    mode: OwnMode;
+    model: string
+  };
   permission: ProjectSessionStrategy['permission']
 };
 
@@ -127,7 +133,7 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
     const agentId = profileId.startsWith('team.') ? shared.find(item => `team.${item.id}` === profileId)?.agentId : profileId;
     const profile = profiles.find(item => ownProfileId(item.id) === profileId);
     const problem = profile && !profile.available ? profile.detail : undefined;
-    return { profileId, permission, problem, ...(agentId && agentId !== localOnly && known.has(agentId) ? { agentId } : {}) };
+    return { profileId, permission, problem, ...(profile?.available ? { direct: { mode: profile.mode, model: profile.model } } : {}), ...(agentId && agentId !== localOnly && known.has(agentId) ? { agentId } : {}) };
   }
 
   async function requireChoice(profileId: string): Promise<void> {
@@ -186,9 +192,9 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
     const chosen = listed.find(item => item.selected);
     const state = owner?.conversation ? agents.state(owner.conversation) : undefined;
     const known = state?.agent === current.agentId ? state : undefined;
-    const mode = known?.modes.find(item => item.id === known.mode)?.label ?? known?.permission;
+    const mode = known?.modes.find(item => item.id === known.mode)?.label ?? known?.permission ?? ownModes.find(item => item.id === current.direct?.mode)?.label;
     return {
-      agentId: current.agentId, agentCount: listed.filter(item => item.available && item.id !== localOnly).length, checks: current.permission, local: current.profileId === localOnly, mode, model: known?.model,
+      agentId: current.agentId, agentCount: listed.filter(item => item.available && item.id !== localOnly).length, checks: current.permission, local: current.profileId === localOnly, mode, model: known?.model ?? current.direct?.model,
       permissionLabel: current.profileId === localOnly ? checkRights.find(item => item.id === current.permission)!.label : mode ?? `Set by ${chosen?.label ?? 'the agent'}`,
       profileAvailable: Boolean(chosen?.available), profileId: current.profileId, profileLabel: chosen ? chosen.label + (chosen.available ? '' : ' (unavailable)') : current.profileId ? 'Selected agent unavailable' : missingAgent
     };
