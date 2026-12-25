@@ -655,7 +655,7 @@ export function agentConversations(adapter: Adapter) {
   }
 
   /** Hands one message to the agent, once. The record is written first, so a window that closes leaves a sign of it. */
-  async function deliver(subject: TurnSubject, turn: Live, agentId: string, here: () => boolean): Promise<void> {
+  async function deliver(subject: TurnSubject, turn: Live, agentId: string, profileId: string, here: () => boolean): Promise<void> {
     const { index: before, project, session } = subject;
     const key = keyOf(project.identity, session.id);
     const store = adapter.turns();
@@ -715,7 +715,7 @@ export function agentConversations(adapter: Adapter) {
       const last = lastConversation((await turnsOf(project.identity, session.id)).filter(item => item.activityScope === turn.scope), session.id, agentId);
       if (disposed || turn.cancelled || turn.scope !== adapter.scope() || adapter.permitted?.(project) === false)
         throw new AgentFailure('failed', 'The project or account is no longer active.');
-      conversation = await agents.converse(key, agentId, project.root, last?.conversation);
+      conversation = await agents.converse(key, agentId, project.root, last?.conversation, profileId);
       turn.conversation = conversation;
       const handoff = turn.extras.handoff ? await adapter.handoff(project, session) : undefined;
       if (turn.cancelled || disposed || turn.scope !== adapter.scope())
@@ -909,7 +909,7 @@ export function agentConversations(adapter: Adapter) {
     if (index && releaseEvidence(index, question))
       await present?.();
     if (turn.state === 'starting' && agentId)
-      await deliver(subject, turn, agentId, here);
+      await deliver(subject, turn, agentId, profileId, here);
   }
 
   /** Runs an action from a page. An action on a state that is gone changes nothing and says so. */

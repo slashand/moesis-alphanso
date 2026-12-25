@@ -411,7 +411,7 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
             await adapter.composer.select(chosen.identity, { profileId });
             await adapter.composer.assign(session.id, profileId);
           }
-        } : undefined));
+        } : undefined, update => void asked?.webview.postMessage(update)));
         return;
       }
       case 'palette':

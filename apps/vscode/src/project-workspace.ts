@@ -988,8 +988,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
         const chosen = await this.project();
         const session = await this.session();
         void origin.webview.postMessage(await composerMenu(request, chosen, composer, service, chosen && {
-          profile: { ...this.owner(chosen, session), resume: session && await turns.conversationToResume(chosen.identity, session) }, choose: id => this.choose(id)
-        }));
+          profile: { ...this.owner(chosen, session), resume: request.choice === 'connect' && session ? await turns.conversationToResume(chosen.identity, session) : undefined }, choose: id => this.choose(id)
+        }, update => void origin.webview.postMessage(update)));
         return;
       }
       if (request.type === 'deck') {

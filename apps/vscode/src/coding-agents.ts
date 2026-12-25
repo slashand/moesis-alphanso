@@ -39,6 +39,9 @@ export type Conversation = {
 type Open = Conversation & {
   /** Tells whether the same program or profile would be reached now. */
   key: string;
+  scope: string;
+  root: string;
+  profile: string;
   connection: Connected;
   used: number
 };
@@ -74,11 +77,11 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
 
   const client = { name: 'moesis', version: String(context.extension.packageJSON.version) };
 
-  async function definitions(): Promise<{
+  async function definitions(current?: Awaited<ReturnType<ClientHome['readSettings']>>): Promise<{
     added: boolean;
     agent: AgentDefinition
   }[]> {
-    const { agents } = await home.readSettings();
+    const { agents } = current ?? await home.readSettings();
     const found = installedAgents(process.env, id => vscode.extensions.getExtension(id)?.extensionPath);
     const own = new Set(agents.map(item => item.id));
     return [...found.filter(item => !own.has(item.agent.id)).map(({ agent }) => ({ added: false, agent })), ...agents.map(agent => ({ added: true, agent }))]
@@ -161,6 +164,12 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
         ready.delete(key);
   }));
 
+  function current(key: string, profile?: string, root?: string): Conversation | undefined {
+    const item = ready.get(key);
+    return item && vscode.workspace.isTrusted && item.scope === scope() &&
+      (!profile || item.profile === profile) && (!root || item.root === root) ? item : undefined;
+  }
+
   const timer = setInterval(() => void tidy(), 5 * 60_000);
   context.subscriptions.push(changed, {
     dispose() {
@@ -192,8 +201,8 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
       return id;
     },
     /** The agents that are here now, by name. */
-    async list(): Promise<AgentView[]> {
-      return (await definitions()).map(({ added, agent }) => ({
+    async list(current?: Awaited<ReturnType<ClientHome['readSettings']>>): Promise<AgentView[]> {
+      return (await definitions(current)).map(({ added, agent }) => ({
         id: agent.id, label: agent.label, added, command: agent.command, detail: status.get(agent.id) ?? (added ? 'Configured · Authentication unconfirmed' : 'Installed · Authentication unconfirmed')
       }));
     },
@@ -226,7 +235,8 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
       changed.fire();
     },
     /** What is known about a conversation of this window, without opening one. */
-    state: (key: string): ConversationView | undefined => ready.get(key)?.view(),
+    state: (key: string): ConversationView | undefined => current(key)?.view(),
+    current,
     /** Moves a conversation that was opened before the first message to the objective of that message. */
     adopt(from: string, to: string): void {
       const pending = conversations.get(from);
@@ -240,12 +250,15 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
       }
     },
     /** Opens the conversation of `key`, or goes on with it. It starts the agent's program and sends no message. */
-    async converse(key: string, agentId: string, root: string, resume: string | undefined): Promise<Conversation> {
+    async converse(key: string, agentId: string, root: string, resume: string | undefined, profile = agentId): Promise<Conversation> {
+      const boundary = scope();
       const partner = await reach(agentId, root);
       const agent: Partner = { id: partner.id, label: partner.label };
       const pending = conversations.get(key);
       const open = await pending?.catch(() => undefined);
-      if (open && open.agent.id === agentId && open.key === partner.key) {
+      if (!vscode.workspace.isTrusted || boundary !== scope())
+        throw new AgentFailure('failed', 'The workspace or account changed.');
+      if (open && open.profile === profile && open.agent.id === agentId && open.key === partner.key) {
         open.used = Date.now();
         return open;
       }
@@ -262,7 +275,7 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
           request: request => conversation.listener?.request(request) ?? Promise.resolve(undefined)
         };
         const conversation: Open = {
-          agent, connection, key: partner.key,
+          agent, connection, key: partner.key, scope: boundary, root, profile,
           get tools() {
             return this.session?.projectTools ?? Boolean(server);
           }, used: Date.now(), listener: undefined, session: undefined as unknown as AgentSession,
