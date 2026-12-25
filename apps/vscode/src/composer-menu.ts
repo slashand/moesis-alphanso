@@ -143,7 +143,10 @@ export async function composerMenu(request: ComposerMenuRequest, chosen: Workspa
     }
     const needle = request.query.trim().toLowerCase();
     const offered = request.kind === 'permission' ? await composer.permissionRows(chosen, asked) : await composer.rows((await composer.selection(chosen.identity, asked)).profileId);
-    return reply({ items: offered.filter(item => item.label.toLowerCase().includes(needle)) });
+    return reply({
+      items: offered.filter(item => item.label.toLowerCase().includes(needle) ||
+        item.group === 'Your providers' && item.detail.toLowerCase().includes(needle))
+    });
   } catch (error) {
     return reply({ error: error instanceof WorkRefusal || error instanceof AgentFailure ? error.message : 'This list could not be read. Try again.' });
   }
