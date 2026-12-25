@@ -1,0 +1,49 @@
+name: Publish reviewed Marketplace package
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+jobs:
+  release:
+    if: >-
+      github.repository_id == '1509251466' && github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.user.login == 'slashand-moesis-release-sync[bot]' &&
+      startsWith(github.head_ref, 'sync/moesis-v') && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify merged receipts and exact Marketplace bytes
+        id: package
+        env:
+          MERGED_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MERGED_SHA"
+          git show HEAD^1:tools/review_guard.py > "$RUNNER_TEMP/review_guard.py"
+          git show HEAD^1:tools/release_vsix.py > "$RUNNER_TEMP/release_vsix.py"
+          python3 -B "$RUNNER_TEMP/release_vsix.py"
+      - name: Attach the verified VSIX and SHA-256 to the reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          MERGED_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          file="moesis-$VERSION.vsix"
+          gh release create "v$VERSION" "$RUNNER_TEMP/$file" "$RUNNER_TEMP/$file.sha256" \
+            --target "$MERGED_SHA" --title "Moesis $VERSION" \
+            --notes "The attached VSIX matches the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=slashand.moesis) package. The source archive contains the reviewed client subset."
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha)" = "$MERGED_SHA"
+          gh release view "v$VERSION" --json assets | jq -e --arg name "$file" \
+            --arg hash "sha256:$(sha256sum "$RUNNER_TEMP/$file" | cut -d' ' -f1)" \
+            '.assets | length == 2 and any(.[]; .name == $name and .digest == $hash) and any(.[]; .name == ($name + ".sha256"))'

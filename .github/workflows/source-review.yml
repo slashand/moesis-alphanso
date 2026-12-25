@@ -21,7 +21,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.head_ref }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
-          SYNC_BOT: ${{ vars.MOESIS_SYNC_BOT }}
+          SYNC_BOT: 'slashand-moesis-release-sync[bot]'
         run: |
           set -euo pipefail
           if ! git cat-file -e "$BASE:tools/review_guard.py"; then

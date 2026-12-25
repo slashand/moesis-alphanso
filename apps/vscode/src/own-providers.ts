@@ -588,6 +588,7 @@ export function ownProviders(context: vscode.ExtensionContext, store: {
       label: string;
       detail: string;
       available: boolean;
+      model: string;
       mode: OwnMode
     }[]> {
       await adopting;
@@ -599,7 +600,7 @@ export function ownProviders(context: vscode.ExtensionContext, store: {
           return [];
         const ready = !needsKey(connection) || kept.has(nameOf(connection));
         return [{
-          id: profile.id, label: profile.label, available: ready, mode: modeOf(profile),
+          id: profile.id, label: profile.label, available: ready, model: provider.model, mode: modeOf(profile),
           detail: ready ? [provider.model, connection.label === profile.label ? undefined : connection.label, profile.purposes?.join(', '), `Reasoning: ${profile.reasoning ?? 'model default'}`].filter(Boolean).join(' · ') : `${provider.model} · Its key is missing. Add it under Providers.`
         }];
       }).sort((left, right) => left.label.localeCompare(right.label));

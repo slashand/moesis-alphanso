@@ -90,7 +90,7 @@ if (tracked.includes('.github/ISSUE_TEMPLATE/config.yml')) {
 for (const path of tracked) {
   if (/(?:^|\/)\.env(?:\.(?!example$)[^/]*)?$/.test(path) || /\.(?:pem|pfx|p12|key|keystore)$/.test(path) || /(?:^|\/)(?:credentials\.json|id_(?:rsa|ed25519|ecdsa))$/.test(path))
     fail('private material', `${path} looks like an environment, key or credential file and is tracked`);
-  if (/^(?:apps\/(?!vscode\/)|packages\/(?!(?:alphanso|moesis|protocol|ui|workspace)\/)|docs\/history\/|deploy\/|infra\/|scripts\/release\/|\.github\/workflows\/(?!(?:repository-files|source-review)\.yml$))/.test(path))
+  if (/^(?:apps\/(?!vscode\/)|packages\/(?!(?:alphanso|moesis|protocol|ui|workspace)\/)|docs\/history\/|deploy\/|infra\/|scripts\/release\/|\.github\/workflows\/(?!(?:repository-files|source-review|release-vsix)\.yml$))/.test(path))
     fail('scope', path);
   if (/^services\//.test(path))
     fail('private material', `${path} lies under services/, which belongs to the private repository`);
