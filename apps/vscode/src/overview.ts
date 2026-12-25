@@ -78,7 +78,8 @@ type OverviewAdapter = {
   }>;
   openLegacy(taskId: string): Promise<unknown>;
   changed: vscode.Event<unknown>;
-  account: AccountService;
+  // Older account adapters already include the full picker in the initial response.
+  account: AccountService & { loadChoices?(): Promise<void> };
   work: ProjectWork;
   /** The engineering page, and how many new architecture changes it holds for a project. */
   engineering: {
@@ -101,7 +102,7 @@ type Request =
     ticket: number
   }
   | {
-    type: 'accountCancel' | 'accountLegal' | 'accountRefresh' | 'accountSignIn' | 'accountSignOut' | 'dismissError' | 'engineering' | 'openProject' | 'ready' | 'refreshIndex' | 'storage' | 'usage' | 'voiceInstall'
+    type: 'accountChoices' | 'accountCancel' | 'accountLegal' | 'accountRefresh' | 'accountSignIn' | 'accountSignOut' | 'dismissError' | 'engineering' | 'openProject' | 'ready' | 'refreshIndex' | 'storage' | 'usage' | 'voiceInstall'
   }
   | {
     type: 'accountView';
@@ -147,6 +148,7 @@ function decodeRequest(value: unknown): Request | undefined {
   switch (message.type) {
     case 'accountCancel':
     case 'accountLegal':
+    case 'accountChoices':
     case 'accountRefresh':
     case 'accountSignIn':
     case 'accountSignOut':
@@ -488,6 +490,8 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
       case 'accountCancel':
         adapter.account.cancelSignIn();
         return;
+      case 'accountChoices':
+        return adapter.account.loadChoices?.();
       case 'accountRefresh':
         notice = (await adapter.account.recheck()).message;
         return;

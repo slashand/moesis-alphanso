@@ -245,7 +245,7 @@ export function projectWork(context: vscode.ExtensionContext, account: AccountSe
     }
     if (outside) {
       // A file outside every open folder belongs to no project that could be the active one.
-      if (!account.paidEarlier())
+      if (!await account.paidEarlier())
         throw new WorkRefusal('outside-project');
     }
     return admitted(projects);

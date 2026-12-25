@@ -395,6 +395,8 @@
       'aria-haspopup': 'dialog', 'aria-expanded': String(accountOpen), 'aria-controls': accountOpen ? 'account-menu' : undefined,
       onclick: () => {
         accountOpen = !accountOpen;
+        if (accountOpen && view.viewAs)
+          post({ type: 'accountChoices' });
         switcherOpen = false;
         render();
         if (accountOpen)

@@ -9,9 +9,9 @@ import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 const { indexProject, projectKnowledge, workGuide } = require('@moesis/alphanso/project-workspace');
-const workspace = { isTrusted: true, onDidChangeWorkspaceFolders() {} };
+const workspace = { isTrusted: true, onDidGrantWorkspaceTrust() {}, onDidChangeWorkspaceFolders() {} };
 const vscode = {
-  workspace, extensions: { getExtension() {} }, lm: { registerMcpServerDefinitionProvider() {} },
+  workspace, window: {}, extensions: { getExtension() {} }, lm: { registerMcpServerDefinitionProvider() {} },
   EventEmitter: class { event() {} fire() {} }
 };
 const load = Module._load;
@@ -21,6 +21,8 @@ Module._load = function(id, ...args) {
 const { agentConversations, projectBriefPreference } = require('../out/agent-conversation.js');
 const { projectWork } = require('../out/project-work.js');
 const { agentTools } = require('../out/agent-tools.js');
+const { verificationMachines } = require('../out/verification-machines.js');
+const { ServiceRefusal } = require('../out/account.js');
 Module._load = load;
 
 const folder = 'packages/alphanso/src/domains/scheduling';
@@ -266,4 +268,76 @@ test('folder boundaries, incomplete indexes, bounded pages and invalidated curso
     assert.throws(() => facts.folder(bad));
   for (const absent of ['node_modules', '.git', folder.slice(0, -1)])
     assert.deepEqual(facts.folder(absent).entries, []);
+});
+
+test('registered editor: no idle queue scans, durable wake, reconnect, cancellation and grant loss', async t => {
+  const machine = { id: 'm', account: 'owner@example.invalid', origin: 'site', workspace: null };
+  const saved = new Map([['moesis.machines.registered.v1', [machine]], ['moesis.machines.listening.v1', true]]);
+  const state = { get: key => saved.get(key), async update(key, value) { saved.set(key, value); } };
+  const context = { subscriptions: [], globalState: state, workspaceState: state, secrets: { async get() { return 'fixture'; } } };
+  const paid = { state: 'entitled', features: ['machines.personal'], email: machine.account };
+  let view = paid, notify, checks = 0, job = null, prompts = 0, cancelled = false;
+  const claims = [], retries = [], intervals = [];
+  const account = {
+    site: () => machine.origin, current: () => view, changed(fn) { notify = fn; },
+    async recheck() { checks++; change(paid); return view; },
+    async request(method, path, body) {
+      if (path.endsWith('/confirm')) {
+        if (cancelled) throw new ServiceRefusal('Cancelled', 'job-unavailable');
+        return null;
+      }
+      assert.equal(path, '/v1/machines/m/next');
+      claims.push(body.claim);
+      return { job };
+    }
+  };
+  const change = next => { view = next; notify(); };
+  const event = () => { change({ state: 'checking', features: [] }); change(paid); };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  t.mock.method(globalThis, 'setInterval', fn => intervals.push(fn));
+  t.mock.method(globalThis, 'setTimeout', fn => {
+    retries.push(fn);
+    return { unref() { return this; } };
+  });
+  vscode.window = { async showInformationMessage() { prompts++; }, onDidChangeWindowState() {} };
+  const activate = () => verificationMachines(context, account, { projects: async () => [{}] },
+    { portable: async () => ({ digest: 'here' }) }, { discovery: () => 'allowed' });
+  const stop = () => context.subscriptions.splice(0).forEach(item => item?.dispose?.());
+  t.after(stop);
+  activate();
+  await flush();
+  assert.equal(claims.length, 1);
+  for (let second = 0; second < 3600; second += 20) {
+    intervals.forEach(fn => fn());
+    notify();
+    await flush();
+  }
+  assert.equal(intervals.length + retries.length + checks, 0);
+  assert.equal(claims.length, 1);
+  job = { id: 'one', commit: 'c'.repeat(40), project: { digest: 'here' } };
+  event();
+  await flush();
+  assert.equal(prompts, 1);
+  stop();
+  activate();
+  await flush();
+  assert.equal(prompts, 2);
+  assert.equal(new Set(claims).size, 1);
+  cancelled = true;
+  job = null;
+  event();
+  await flush();
+  assert.equal(claims.length, 4);
+  change({ ...paid, state: 'service-unavailable', features: [] });
+  assert.equal(retries.length, 1);
+  retries.shift()();
+  await flush();
+  assert.equal(checks, 1);
+  assert.equal(claims.length, 5);
+  assert.equal(retries.length, 0);
+  change({ ...paid, features: [] });
+  change({ ...paid, email: 'other@example.invalid' });
+  change({ state: 'no-account', features: [] });
+  await flush();
+  assert.equal(claims.length, 5);
 });

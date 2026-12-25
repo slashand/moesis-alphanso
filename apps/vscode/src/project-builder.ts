@@ -92,7 +92,7 @@ type StepRecord = {
 };
 
 type Adapter = {
-  account: Pick<AccountService, 'changed' | 'has'>;
+  account: Pick<AccountService, 'changed' | 'current' | 'has'>;
   agents(): Promise<{
     id: string;
     label: string
@@ -258,8 +258,12 @@ export function registerProjectBuilder(context: vscode.ExtensionContext, adapter
 
   async function model(first: boolean) {
     const projects = vscode.workspace.isTrusted ? await service.projects() : [];
-    const [offered, tasks, orchestrate, links, feed] = await Promise.all([
-      projects.length ? agents() : [], workspaceTasks(projects), account.has('agents.orchestrate'), account.has('dependencies.crossRepo'), activity(projects)
+    const status = account.current();
+    const offeredFeatures = status.state === 'entitled' && !status.viewAs?.unsure ? status.features : [];
+    const orchestrate = offeredFeatures.includes('agents.orchestrate');
+    const links = offeredFeatures.includes('dependencies.crossRepo');
+    const [offered, tasks, feed] = await Promise.all([
+      projects.length ? agents() : [], workspaceTasks(projects), activity(projects)
     ]);
     const known = projects.map(({ identity, name }) => facts.get(identity) ?? { id: identity, name });
     const refused = projects.find(item => work.view(item).state !== 'active');
