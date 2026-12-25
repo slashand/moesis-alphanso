@@ -226,7 +226,8 @@
     ask.send(model?.staging ? { stage: model.staging, session: model.currentId } : undefined);
   }
 
-  draft.addEventListener('compositionstart', dismissFollowUp);
+  draft.addEventListener('compositionstart', () => { dismissFollowUp(); ask.composition(true); });
+  draft.addEventListener('compositionend', () => ask.composition(false));
   draft.addEventListener('input', () => {
     if (draft.value)
       dismissFollowUp();
@@ -661,7 +662,7 @@
           }
         })));
     return h('div', { class: 'compose-block' }, offer,
-      h('div', { class: `compose${draft.disabled ? ' disabled' : ''}` }, issues, attached, files, draft, mic, followUp,
+      h('div', { class: `compose${draft.disabled ? ' disabled' : ''}` }, h('div', { id: 'verification-questions', hidden: true, 'aria-label': 'Local questions' }), issues, attached, files, draft, mic, followUp,
         h('div', { class: 'compose-actions' }, contextButton, commandsButton, profileButton, permissionButton, send)),
       hint);
   }
