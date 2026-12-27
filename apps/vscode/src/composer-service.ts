@@ -102,17 +102,19 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
     profiles: Readonly<Awaited<ReturnType<typeof links.models.list>>>
   }>;
   type Notify = (data: Snapshot) => void;
+  class InventoryChanged extends AgentFailure {}
   const trace = channel('moesis.inventory');
   let revision = 0;
-  const boundary = (identity: string) => JSON.stringify([identity, links.scope(), service.homes().moesis.path,
-    vscode.env?.remoteName, vscode.workspace.isTrusted, revision]);
+  let workspaceEpoch = 0;
+  const boundary = (identity: string, generation = revision) => JSON.stringify([identity, links.scope(), service.homes().moesis.path,
+    vscode.env?.remoteName, vscode.workspace.isTrusted, workspaceEpoch, generation]);
   let cached: { key: string; expires: number; pending: Promise<Snapshot>; notify: Set<Notify> } | undefined;
   function invalidate() {
     revision++;
     cached = undefined;
   }
   context.subscriptions.push(agents.changed(invalidate), links.models.changed(invalidate),
-    vscode.workspace.onDidChangeWorkspaceFolders(invalidate), vscode.workspace.onDidChangeConfiguration(invalidate));
+    vscode.workspace.onDidChangeWorkspaceFolders(() => { workspaceEpoch++; invalidate(); }), vscode.workspace.onDidChangeConfiguration(invalidate));
   if (vscode.workspace.onDidGrantWorkspaceTrust)
     context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(invalidate));
 
@@ -126,7 +128,7 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
       trace.publish({ kind: 'cache', elapsed: 0, ticket });
       return hit.pending.then(snapshot => {
         if (key !== boundary(identity))
-          throw new AgentFailure('failed', 'The project or account changed.');
+          throw new InventoryChanged('failed', 'The project or account changed.');
         return snapshot;
       }).finally(() => notify && hit.notify.delete(notify));
     }
@@ -156,7 +158,7 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
       timed('own', () => links.models.list()).catch(() => []).then(profiles => snapshot({ profiles: Object.freeze(profiles) }))
     ]).then(() => {
       if (!partial || key !== boundary(identity))
-        throw new AgentFailure('failed', 'The available profiles changed. Open the menu again.');
+        throw new InventoryChanged('failed', 'The available profiles changed. Open the menu again.');
       return partial;
     });
     if (!fresh) {
@@ -382,8 +384,17 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
 
   async function model(chosen: WorkspaceProject, owner?: ProfileOwner) {
     const availability = voice.availability();
+    const generation = revision;
+    const scope = boundary(chosen.identity, generation);
+    // A focus or profile notification can invalidate discovery during the first draw.
+    // Re-read once for display only, never across a workspace, trust or account change.
+    const display = await choices(chosen.identity, owner).catch(error => {
+      if (!(error instanceof InventoryChanged) || revision === generation || scope !== boundary(chosen.identity, generation))
+        throw error;
+      return choices(chosen.identity, owner);
+    });
     return {
-      ...await choices(chosen.identity, owner),
+      ...display,
       voice: { available: availability.available, reason: availability.reason, state: voice.state(), installed: availability.installed, downloadMegabytes: Math.round(availability.downloadBytes / 1e6) }
     };
   }
