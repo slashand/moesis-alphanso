@@ -3,6 +3,7 @@ import check from 'node:assert/strict';
 // Run from the repository root with a local Playwright Chromium launcher. No extension, account or agent is opened.
 export async function verifyComposer(chromium, dir) {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
+  await verifyPermissionChoices(browser);
   const p = await browser.newPage({ viewport: { width: 1000, height: 808 } });
   const errs = [];
   p.on('pageerror', e => { console.log(e.message.slice(0, 100), e.stack.split('\n')[1]); errs.push(e.name); });
@@ -10,7 +11,8 @@ export async function verifyComposer(chromium, dir) {
   const project = { identity: 'example', name: 'Example' };
   const model = { projects: [project], project, trusted: true, composer: { agentId: 'recorder', profileLabel: 'Recorder', permissionLabel: 'Agent managed', checks: [], agentCount: 1, profileAvailable: true }, pictures: { live: 'on' }, sessions: [], skills: [], activity: { edits: [], overlaps: [], runs: [] }, sash: {}, work: {}, unreadableSessions: 0 };
   const render = async (patch) => { Object.assign(model, patch); await p.evaluate(m => window.dispatchEvent(new MessageEvent('message', { data: { type: 'model', model: m } })), model); await p.waitForTimeout(70); };
-  const root = 'packages/ui/';
+  // Exercise the assembled webview, including the generated mentions and visual bindings.
+  const root = 'apps/vscode/media/';
   const markup = fs.readFileSync('apps/vscode/src/project-workspace.ts', 'utf8');
   await p.setContent('<body><div id=app data-pane="split"></div></body>');
   await p.evaluate(() => { window.sent = []; window.acquireVsCodeApi = () => ({ getState: () => window.saved, setState: x => window.saved = x, postMessage: m => window.sent.push(m) }); });
@@ -22,6 +24,24 @@ export async function verifyComposer(chromium, dir) {
     else
       await p.addScriptTag({ path: root + name });
   }
+  // A new project accepts edits before the index and activity reach the page.
+  // Its authoritative refresh must keep the same input, selection and draft.
+  await render({ pane: 'split', brief: true });
+  const pending = p.locator('#objective');
+  await pending.pressSequentially('x before map');
+  await pending.evaluate(input => {
+    window.firstEditor = input;
+    input.setSelectionRange(2, 8);
+    input.dispatchEvent(new CompositionEvent('compositionstart'));
+  });
+  await render({ skills: [], indexError: 'No local map available.' });
+  check.deepEqual(await pending.evaluate(input => [
+    input === window.firstEditor, input.value, input.selectionStart, input.selectionEnd,
+    document.activeElement === input, window.sent.some(message => message.type === 'submit')
+  ]), [true, 'x before map', 2, 8, true, false]);
+  await pending.evaluate(input => input.dispatchEvent(new CompositionEvent('compositionend')));
+  await pending.fill('');
+  delete model.indexError;
   await render({ pane: 'conversation', brief: true });
   const q = s => p.locator(s), field = q('#objective'), trigger = q('#brief-chip'), panel = q('#context-info');
   const messages = () => p.evaluate(() => window.sent.splice(0));
@@ -123,4 +143,106 @@ export async function verifyComposer(chromium, dir) {
     console.log('PASS predictive input');
   }
   await browser.close();
+}
+
+/** Exercise both compact and wide permission menus with a delayed host inventory. */
+export async function verifyPermissionChoices(browser) {
+  const p = await browser.newPage();
+  try {
+    await p.setContent('<textarea></textarea><button style="position:fixed;bottom:8px;right:8px">Permissions</button>');
+    await p.addStyleTag({ path: 'packages/ui/project-composer.css' });
+    await p.addScriptTag({ path: 'packages/ui/project-composer.js' });
+    await p.evaluate(() => {
+      const button = document.querySelector('button');
+      window.sent = [];
+      window.moesisReferences = () => ({ sync() {}, error() {} });
+      const composer = window.moesisComposer({
+        field: () => document.querySelector('textarea'), destination: () => ({ local: true }),
+        post: message => window.sent.push(message), project: () => 'one'
+      });
+      button.onclick = () => composer.open(button, button.dataset.kind ?? 'permission');
+    });
+    for (const width of [320, 900]) {
+      await p.setViewportSize({ width, height: 500 });
+      // Closing before paint cancels discovery. A local click before paint
+      // must submit exactly one choice, not a stale discovery as well.
+      await p.evaluate(() => {
+        window.sent.length = 0;
+        const anchor = document.querySelector('button');
+        anchor.click();
+        anchor.click();
+        anchor.click();
+        document.querySelector('[data-choice="read-only"]').click();
+      });
+      await p.waitForFunction(() => window.sent.length > 0);
+      await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0))));
+      check.deepEqual(await p.evaluate(() => window.sent.map(message => message.choice)), ['read-only']);
+      await p.keyboard.press('Escape');
+      await p.evaluate(() => {
+        window.sent.length = 0;
+        document.querySelector('textarea').focus();
+        document.querySelector('button').click();
+        window.first = document.querySelector('[data-choice="ask"]');
+      });
+      check.equal(await p.evaluate(() => first === document.activeElement && !first.disabled), true);
+      await p.waitForFunction(() => window.sent.length === 1);
+      const result = await p.evaluate(() => {
+        const items = Array.from(document.querySelectorAll('[data-choice]'), button => ({
+          id: button.dataset.choice, available: true, group: 'Checks by Alphanso',
+          label: button.querySelector('.composer-name').textContent,
+          detail: button.querySelector('.composer-detail').textContent, selected: button === first
+        }));
+        const modes = [{ id: 'mode.review', group: 'Agent permissions', label: 'Review', available: true }];
+        const reply = items => window.dispatchEvent(new MessageEvent('message', {
+          data: { ...window.sent[0], items, revision: 7 }
+        }));
+        reply([...modes, ...items]);
+        const bounds = first.getBoundingClientRect();
+        const retained = first === document.activeElement && first.isConnected && first.getAttribute('aria-selected') === 'true';
+        const fits = bounds.left >= 0 && bounds.right <= innerWidth && bounds.height > 0 && first.scrollWidth <= first.clientWidth;
+        return { retained, fits };
+      });
+      check.deepEqual(result, { retained: true, fits: true });
+      await p.keyboard.press('ArrowUp');
+      check.equal(await p.evaluate(() => document.activeElement.dataset.choice), 'mode.review');
+      await p.keyboard.press('Enter');
+      await p.waitForFunction(() => window.sent.length === 2);
+      check.deepEqual(await p.evaluate(() => [sent[1].choice, sent[1].revision]), ['mode.review', 7]);
+      const revoked = await p.evaluate(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          data: { ...sent[1], revision: 8, items: [{ id: 'ask', label: 'Unavailable', available: false }] }
+        }));
+        const button = document.querySelector('[data-choice="ask"]');
+        return !first.isConnected && button.disabled && button.textContent === 'Unavailable';
+      });
+      check.equal(revoked, true);
+      await p.keyboard.press('Escape');
+      check.equal(await p.evaluate(() => document.activeElement === document.querySelector('button')), true);
+      check.equal(await p.locator('.composer-menu').count(), 0);
+      await p.evaluate(() => {
+        const anchor = document.querySelector('button');
+        anchor.dataset.kind = 'profile';
+        anchor.click();
+        delete anchor.dataset.kind;
+      });
+      const picker = await p.evaluate(() => {
+        const panel = document.querySelector('.composer-menu.profile');
+        const local = panel.querySelector('[data-choice="local"]');
+        const labels = panel.querySelectorAll('.composer-heading, .composer-detail');
+        return {
+          searchable: document.activeElement === panel.querySelector('input'),
+          usable: !local.disabled && local.getClientRects().length > 0,
+          fits: panel.scrollWidth <= panel.clientWidth && local.scrollWidth <= local.clientWidth,
+          sharedFont: labels.length > 0 && [...labels].every(label =>
+            getComputedStyle(label).fontSize === getComputedStyle(panel).fontSize)
+        };
+      });
+      check.deepEqual(picker, { searchable: true, usable: true, fits: true, sharedFont: true });
+      await p.keyboard.press('ArrowDown');
+      check.equal(await p.evaluate(() => document.activeElement.dataset.choice), 'local');
+      await p.keyboard.press('Escape');
+    }
+  } finally {
+    await p.close();
+  }
 }

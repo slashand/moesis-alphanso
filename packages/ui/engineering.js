@@ -335,10 +335,11 @@
   }
 
   // ---------- Reports ----------
-  const reportKinds = { handoff: 'Handoff', 'pull-request': 'Pull request draft', delivery: 'Delivery report', readiness: 'Release decision' };
+  const reportKinds = { handoff: 'Handoff', 'pull-request': 'Pull request draft', 'push-review': 'Review before a push', delivery: 'Delivery report', readiness: 'Release decision' };
   function reports(view) {
     const draftRequest = () => post('preparePullRequest', { base: value('pull-base') });
     return [
+      push(view.push, view.base),
       card('handoff', 'Handoff', 'The objective, its decisions, what remains and the dated evidence, so someone else or a later session can continue.',
         view.objectives.length ? h('div', { class: 'row' }, choice('handoff-objective', 'Objective', view.objectives.map(item => [item.id, item.objective.slice(0, 100)])), primary('handoff-prepare', 'Prepare handoff', () => post('prepareHandoff', { session: document.getElementById('handoff-objective').value }))) : empty('Start an objective first.'),
         model.grants['handoff.automated'] || view.automaticHandoffs ? h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'automatic-handoffs', checked: view.automaticHandoffs, onchange: event => post('automaticHandoffs', { on: event.target.checked }) }), offers['handoff.automated']) : undefined),
@@ -369,6 +370,7 @@
   const providers = window.moesisProviders(kit);
   const skills = window.moesisSkills(kit);
   const wiki = window.moesisWiki(kit);
+  const push = window.moesisPush(kit);
   const costs = () => [coding.comparison(), workspace.managed(model.managed)];
 
   // ---------- Page ----------

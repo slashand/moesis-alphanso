@@ -356,8 +356,9 @@ function createScene() {
   function build(data) {
     clear();
     const light = data.light;
+    const under = /^#[0-9a-f]{6}/i.test(data.ground ?? '') ? new THREE.Color(data.ground.slice(0, 7)) : undefined;
     hemisphere.intensity = light ? 2.2 : 1.5;
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(200, 64), new THREE.MeshBasicMaterial({ color: light ? 0xe9f0f8 : 0x060d18, transparent: true, opacity: light ? .55 : .7, depthWrite: false }));
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(200, 64), new THREE.MeshBasicMaterial({ color: under ?? (light ? 0xe9f0f8 : 0x060d18), transparent: true, opacity: light ? .55 : .7, depthWrite: false }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -.02;
     world.add(ground);
@@ -367,7 +368,7 @@ function createScene() {
     grid.material.transparent = true;
     grid.material.opacity = .5;
     world.add(grid);
-    scene.fog = new THREE.Fog(light ? 0xeef3f9 : 0x060d18, extent * 3.5, extent * 9);
+    scene.fog = new THREE.Fog(under ?? (light ? 0xeef3f9 : 0x060d18), extent * 3.5, extent * 9);
     for (const node of data.nodes)
       buildDistrict(node, places.get(node.id), light);
     labels.classList.toggle('compact', data.nodes.length > 14);
@@ -501,7 +502,7 @@ function createScene() {
       if (root.parentElement !== container)
         container.prepend(root);
       resize();
-      const key = JSON.stringify([data.key, data.light, data.nodes.map(node => [node.id, node.impact, node.live, node.state, node.detail]), data.edges.map(edge => [edge.source, edge.target, edge.impact])]);
+      const key = JSON.stringify([data.key, [data.light, data.ground], data.nodes.map(node => [node.id, node.impact, node.live, node.state, node.detail]), data.edges.map(edge => [edge.source, edge.target, edge.impact])]);
       const rebuilt = key !== graphKey;
       if (rebuilt) {
         const sameScope = graphKey && JSON.parse(graphKey)[0] === data.key;

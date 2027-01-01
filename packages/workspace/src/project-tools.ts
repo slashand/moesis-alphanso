@@ -12,6 +12,7 @@ import { projectHistory } from './project-history.js';
 import { inspection, inspections } from './project-inspection.js';
 import { scanProject } from './project-source.js';
 import type { ProjectScan } from './project-source.js';
+import { reviewPush } from './push-state.js';
 import { WorkFactsReader } from './work-facts.js';
 
 type Arguments = Readonly<Record<string, unknown>>;
@@ -132,6 +133,13 @@ function projectTools(root: string, home: string): readonly Tool[] {
           review: ranked.slice(0, 12).map(({ area: _area, unreferenced: _unreferenced, ...item }) => item), unreferenced: ranked.filter(item => item.unreferenced).slice(0, 25).map(item => item.path),
           note: 'Loading by name and by configuration does not appear. Check before you remove a file.'
         };
+      }
+    }, {
+      name: 'project_push_review', description: 'Before a push: the local work against origin as it was fetched last. Finds conflicts, removed names that are still used, new cycles, credentials and leftovers, measures the whole project before and after, and gives the order in which to read the changed files. Runs nothing and does not judge the logic.', required: [],
+      properties: { base: { type: 'string', maxLength: 200, description: 'A branch of origin. The default branch when absent.' } },
+      async run(input) {
+        const { index } = await load();
+        return reviewPush(root, index, input.base === undefined ? undefined : text(input, 'base'));
       }
     }, {
       name: 'project_calls', description: 'Who calls a function, class or file, as the TypeScript compiler resolves it. TypeScript and JavaScript only. The first use reads the whole project.', required: ['target'], properties: { target: { type: 'string', maxLength: 500 } },
@@ -345,7 +353,7 @@ async function verification(command: string, folder: string, option: (name: stri
 
 const usage = `Read-only project knowledge for coding agents.
   project-tools mcp <project>                     Serve the tools over the Model Context Protocol
-  project-tools <tool> <project> [--query|--path|--target|--area|--folder text]  Print the result of one tool
+  project-tools <tool> <project> [--query|--path|--target|--area|--folder|--base text]  Print the result of one tool
   project-tools wiki <project> [--out file]       The project as a Markdown document
   project-tools contracts <project> <other> ...   Which of these projects relies on which
   project-tools guard <before> <after>            Ends with 1 when a route or a documented field was removed
@@ -370,7 +378,7 @@ async function main(): Promise<void> {
   const named = { commit: option('commit'), exit: option('exit'), out: option('out') };
   const agent = option('agent') ?? 'Agent';
   const home = resolveProjectHome('.alphanso', option('home')).path;
-  const input = { query: option('query'), path: option('path'), target: option('target'), area: option('area'), folder: option('folder'), version: option('version'), offset: option('offset') === undefined ? undefined : Number(option('offset')) };
+  const input = { base: option('base'), query: option('query'), path: option('path'), target: option('target'), area: option('area'), folder: option('folder'), version: option('version'), offset: option('offset') === undefined ? undefined : Number(option('offset')) };
   const [command, folder] = values;
   if (!command || !folder) {
     console.log(usage);

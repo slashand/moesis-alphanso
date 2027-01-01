@@ -347,13 +347,13 @@ window.moesisAtlasPlots = (() => {
 
   /** Paints one view and returns a function that names what lies under a point. */
   function paint(context, width, height, options) {
-    const { active, colorBy, edited, font, graph, light, list, metric, other, view, zoom = 1 } = options;
+    const { active, colorBy, edited, font, graph, light, list, metric, other, tones, view, zoom = 1 } = options;
     /** One pixel of the screen, however far the picture is enlarged. */
     const hair = 1 / zoom;
-    const ink = light ? '#071828' : '#f3f7ff';
-    const ground = light ? '#f9fbff' : '#080f1b';
-    const muted = light ? '#405266' : '#a5b7cc';
-    const line = light ? '#dfebf4' : '#17263a';
+    const ink = tones?.ink ?? (light ? '#071828' : '#f3f7ff');
+    const ground = tones?.ground ?? (light ? '#f9fbff' : '#080f1b');
+    const muted = tones?.muted ?? (light ? '#405266' : '#a5b7cc');
+    const line = tones ? d3.interpolateRgb(ground, ink)(.12) : light ? '#dfebf4' : '#17263a';
     const hits = [];
     /** Where each file stands, so something can be drawn over the picture later. */
     const places = new Map();

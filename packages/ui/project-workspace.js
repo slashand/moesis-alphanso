@@ -66,6 +66,27 @@
     vscode.postMessage(message);
   };
   const persist = () => vscode.setState(saved);
+  // Hash after typing settles. A late hash cannot replace the fingerprint of a newer draft.
+  let draftTimer, draftRevision = 0, lastActivity = -Infinity;
+  function checkpoint(project, session, text) {
+    clearTimeout(draftTimer);
+    const revision = ++draftRevision;
+    if (!project || !globalThis.crypto?.subtle) return;
+    // A continuous edit can postpone the debounced checkpoint indefinitely.
+    if (performance.now() - lastActivity >= 1000) {
+      lastActivity = performance.now();
+      post({ type: 'draftActivity', project, session });
+    }
+    draftTimer = setTimeout(async () => {
+      try {
+        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        if (revision === draftRevision && model?.project?.identity === project &&
+            (session === undefined || model.session?.id === session))
+          post({ type: 'draftCheckpoint', project, session,
+            ref: Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('') });
+      } catch { /* VS Code still owns the saved draft. */ }
+    }, 500);
+  }
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   const plural = (value, word) => `${Number(value).toLocaleString('en-US')} ${word}${value === 1 ? '' : 's'}`;
   const time = utc => {
@@ -101,7 +122,7 @@
   });
   const atlas = window.moesisAtlas({
     moved: passing => path.observe(passing),
-    escape, light: () => lightTheme(), post, saved: () => saved.atlas,
+    escape, light: () => lightTheme(), tones: () => tones(), post, saved: () => saved.atlas,
     keep(choices) {
       saved.atlas = { ...choices };
       persist();
@@ -210,13 +231,14 @@
       <div class="work-place" id="work-place"></div>
       <div class="stage" id="stage">
         <section class="talk" id="talk" aria-label="Conversation">
-          <div class="talk-head"><h2 id="objective-title"><button type="button" class="rung" data-action="banner-top"></button><span class="rung-count muted" aria-hidden="true"></span></h2><div id="handoff"></div>
+          <div class="talk-head"><button type="button" class="go-home" id="go-home" data-action="home" title="Back to your objectives in this project" hidden>${icons.svg('chevron', 14)}Objectives</button><h2 id="objective-title"><button type="button" class="rung" data-action="banner-top"></button><span class="rung-count muted" aria-hidden="true"></span></h2><div id="handoff"></div>
             <div class="tabs" id="tabs" role="tablist" aria-label="Objective">
               <button type="button" role="tab" id="tab-conversation" data-action="tab" data-tab="conversation" aria-controls="conversation">Conversation</button>
               <button type="button" role="tab" id="tab-evidence" data-action="tab" data-tab="evidence" aria-controls="evidence">Evidence<span class="count" id="open-points" hidden></span></button></div></div>
           <div class="notices" id="notices"></div>
           <div class="scroller" id="conversation" role="tabpanel" aria-labelledby="tab-conversation" tabindex="0"><div class="latest-anchor"><button id="jump-latest" class="secondary" type="button" data-action="jump-latest" hidden>Latest ↓</button></div><div id="messages"></div><div id="live"></div></div>
           <div class="scroller" id="evidence" role="tabpanel" aria-labelledby="tab-evidence" tabindex="0" hidden></div>
+          <div id="context-meter"></div>
           <p class="hidden-status" id="announce" role="status"></p>
           <footer class="composer"><div id="request"></div><details id="on-deck" hidden><summary>On deck</summary><div id="deck-list"></div></details><p id="deck-notice" role="status" hidden></p><form id="composer" aria-label="Message to your agent">
             <div class="composer-issues" id="composer-issues" hidden></div>
@@ -266,6 +288,11 @@
       </div>
       <section class="storage-page" id="storage" aria-label="Storage and activity" hidden></section></div>`;
     const field = document.getElementById('objective');
+    if (typeof measureUsable === 'function' && field && !field.dataset.measured) {
+      field.dataset.measured = 'true';
+      measureUsable(event => performance.mark(event.view, { detail: event }), 'composer.project', 'first',
+        () => field.isConnected, () => !field.disabled && !field.readOnly && field.getClientRects().length > 0);
+    }
     document.getElementById('follow-up').addEventListener('click', acceptSuggestion);
     field.addEventListener('compositionstart', () => {
       composing = true;
@@ -340,7 +367,19 @@
     new ResizeObserver(() => {
       if (atBottom && conversation.clientHeight)
         conversation.scrollTop = conversation.scrollHeight;
+      foldable();
     }).observe(conversation);
+    // An answer can grow while the page is on its way to the end. The way goes on until the reader takes over.
+    conversation.addEventListener('scrollend', () => {
+      if (returning && !atBottom)
+        toLatest();
+      else
+        returning = false;
+    });
+    for (const kind of ['wheel', 'pointerdown', 'keydown'])
+      conversation.addEventListener(kind, () => {
+        returning = false;
+      }, { passive: true });
     let fieldWidth;
     new ResizeObserver(([entry]) => {
       if (entry.contentRect.width !== fieldWidth) {
@@ -378,15 +417,17 @@
     document.addEventListener('pointerdown', event => {
       if (planOpen && !event.target.closest('.plan-place'))
         openPlan(false);
+      if (colorsOpen && !event.target.closest('.plan-place'))
+        openColors(false);
     });
     document.getElementById('tools').addEventListener('keydown', event => {
-      const menu = document.getElementById('plan-menu');
+      const menu = event.target.closest('.plan-place')?.querySelector('.plan-menu');
       if (!menu || !['ArrowDown', 'ArrowUp', 'Escape'].includes(event.key))
         return;
       event.preventDefault();
       event.stopPropagation();
       if (event.key === 'Escape')
-        return openPlan(false, true);
+        return menu.id === 'colors-menu' ? openColors(false, true) : openPlan(false, true);
       const items = [...menu.querySelectorAll('button:not([hidden]), input')];
       items[(items.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
     });
@@ -675,8 +716,21 @@
       if (run?.review?.notes.length)
         suggest(`Please check these points in your last answer:\n${run.review.notes.map(note => `- ${note.request || note.text}`).join('\n')}`);
     } else if (action === 'jump-latest') {
-      const conversation = document.getElementById('conversation');
-      conversation.scrollTop = conversation.scrollHeight;
+      toLatest();
+    } else if (action === 'unfold') {
+      const { id } = target.dataset;
+      if (!unfolded.delete(id))
+        unfolded.add(id);
+      renderTalk();
+    } else if (action === 'home') {
+      post({ type: 'home' });
+    } else if (action === 'room') {
+      post({ type: 'room', choice: target.dataset.choice, project: model.project?.identity, session: model.session?.id });
+    } else if (action === 'colors-menu') {
+      openColors(!colorsOpen, colorsOpen);
+    } else if (action === 'colors') {
+      openColors(false, true);
+      post({ type: 'colors', value: target.dataset.value });
     } else if (action === 'prior-result') {
       const row = [...document.querySelectorAll('#live [data-operation]')].find(node => node.dataset.operation === target.dataset.id);
       if (row) {
@@ -948,12 +1002,31 @@
     const typed = document.getElementById('plan-find')?.value;
     redraw(document.getElementById('tools'), mapOnly ? '' : `${projects}
       ${plan ? `<div class="plan-place"><button type="button" class="tool plan-chip${plan.viewing ? ' viewing' : ''}" id="plan-chip" data-action="plan-menu" aria-haspopup="dialog" aria-expanded="${planOpen}" aria-busy="${Boolean(switching)}" title="${escape(plan.viewing ? `You see Moesis as ${plan.name}. Your own plan is ${plan.choices.plan}.` : `Your plan is ${plan.name}`)}">${plan.viewing ? icons.svg('eye', 14) : ''}<span>${switching ? 'Switching…' : escape(plan.name)}</span>${icons.svg('chevron', 12)}</button>${planOpen ? planMenu(plan) : ''}</div>` : ''}
-      ${sign('new', 'plus', 'New objective in another tab')}${sign('storage', 'storage', 'Storage and activity', ` data-open="${!model.storageOpen}" aria-pressed="${Boolean(model.storageOpen)}"`)}
+      ${sign('new', 'plus', 'New objective in another tab')}<div class="plan-place">${sign('colors-menu', 'colors', 'Colors of this page', ` id="colors-button" aria-haspopup="dialog" aria-expanded="${colorsOpen}"`)}${colorsOpen ? colorsMenu() : ''}</div>${sign('storage', 'storage', 'Storage and activity', ` data-open="${!model.storageOpen}" aria-pressed="${Boolean(model.storageOpen)}"`)}
       ${sign('pane', 'map', 'Open the map in its own tab', ' data-detached="true"').replace('tool sign', 'tool sign open-map')}${model.pane === 'conversation' ? paneButton(false) : ''}`);
     const find = document.getElementById('plan-find');
     if (find && typed)
       find.value = typed;
     findMember();
+  }
+
+  let colorsOpen = false;
+  const editorColors = () => document.body.dataset.colors === 'editor';
+
+  function colorsMenu() {
+    const row = (value, label, note) => `<button type="button" class="plan-choice" data-action="colors" data-value="${value}" aria-pressed="${editorColors() === (value === 'editor')}"><span>${label}</span><span class="muted">${note}</span></button>`;
+    return `<div class="plan-menu" id="colors-menu" role="dialog" aria-label="Colors of this page"><div class="plan-menu-head"><span class="muted">Colors of this page</span></div>
+      ${row('editor', 'VS Code theme', 'Default')}${row('moesis', 'Moesis blue', 'Dark or light')}</div>`;
+  }
+
+  function openColors(open, refocus) {
+    colorsOpen = open;
+    planOpen &&= !open;
+    renderHeader();
+    if (open)
+      document.querySelector('#colors-menu [aria-pressed="true"]')?.focus();
+    else if (refocus)
+      document.getElementById('colors-button')?.focus();
   }
 
   /** Narrows the members in the plan menu to the ones that were typed. */
@@ -981,6 +1054,7 @@
 
   function openPlan(open, refocus = false) {
     planOpen = open;
+    colorsOpen &&= !open;
     if (open && model.plan?.choices)
       post({ type: 'accountChoices' });
     renderHeader();
@@ -1073,7 +1147,7 @@
 
   /** One conversation on the map: who works, on what, where now, and the files before that. */
   function runCard({ agent, began, ended, id, now, objective, places, stopTicket }) {
-    const stop = stopTicket && id !== model.session?.id ? `<button type="button" class="link" data-action="stop-run" data-id="${escape(id)}" data-ticket="${escape(stopTicket)}" aria-label="Stop ${escape(agent)} run">Stop</button>` : '';
+    const stop = stopTicket && id !== model.session?.id ? `<button type="button" class="stop-run" data-action="stop-run" data-id="${escape(id)}" data-ticket="${escape(stopTicket)}" aria-label="Stop ${escape(agent)} run">${turn.live.stopMark}Stop</button>` : '';
     const last = places.at(-1);
     const words = ended ? `ended${last ? ` in ${fileName(last.path)}` : ''}` : now ?? (last ? `${kinds[last.kind] ?? 'works in'} ${fileName(last.path)}` : 'at work');
     const before = [...new Set(places.map(item => item.path).reverse())].slice(0, 3);
@@ -1406,6 +1480,7 @@
     const { [key]: _, ...others } = saved.drafts;
     saved.drafts = { ...Object.fromEntries(Object.entries(others).slice(-40)), ...value ? { [key]: value } : {} };
     persist();
+    checkpoint(model.project.identity, model.session?.id, value);
   }
 
   // ---------- Voice input ----------
@@ -1773,7 +1848,16 @@
   }
 
   // ---------- 3D scene ----------
+  let sceneRequested = false;
   function sceneReady() {
+    // The flat map works without WebGL. Load the packaged 3D renderer only for
+    // a visible, authorized map, never just to open the conversation.
+    if (!model?.view || !model.trusted || saved.view !== 'map' || !mapHere() || depth('map') !== 'space')
+      return false;
+    if (!window.moesisScene && !sceneRequested) {
+      sceneRequested = true;
+      void import('./project-scene.js').catch(() => { /* Three.js is optional; keep the flat map. */ });
+    }
     return Boolean(window.moesisScene?.available());
   }
 
@@ -1800,6 +1884,7 @@
     window.moesisScene.show(canvas, {
       key: (model.project?.identity ?? '') + '\n' + view.scope,
       light: lightTheme(),
+      ground: tones()?.ground,
       reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
       selected: selection?.type === 'node' ? selection.id : undefined,
       nodes: view.nodes.map(node => {
@@ -2244,6 +2329,22 @@
       <div class="actions"><button type="button" class="primary" data-action="skill" data-create="true" data-id="${escape(id)}">Create this file</button><button type="button" class="link" data-action="skill" data-create="false" data-id="${escape(id)}">Not this one</button></div></div></section>`;
   }
 
+  /** The objectives whose whole text is shown in the list. */
+  const unfolded = new Set();
+
+  function objectiveRow({ id, objective, updatedUtc }) {
+    const full = unfolded.has(id);
+    return `<li class="${full ? 'full' : ''}" data-k="objective-${escape(id)}"><button type="button" class="unfold" data-action="unfold" data-id="${escape(id)}" aria-expanded="${full}" aria-label="${full ? 'Show less' : 'Show the whole text'}" title="${full ? 'Show less' : 'Show the whole text'}">${icons.svg('chevron', 14)}</button><span class="words">${escape(objective)}</span><button type="button" class="secondary open" data-action="session" data-id="${escape(id)}" aria-label="Open ${escape(objective.slice(0, 80))}">Open</button><time class="date" datetime="${escape(updatedUtc)}">${escape(time(updatedUtc))}</time></li>`;
+  }
+
+  /** The arrow is there only for a text that does not fit on its line. */
+  function foldable() {
+    for (const row of document.querySelectorAll('.objectives li')) {
+      const words = row.querySelector('.words');
+      row.querySelector('.unfold').hidden = !row.classList.contains('full') && words.clientWidth > 0 && words.scrollWidth <= words.clientWidth;
+    }
+  }
+
   function welcome() {
     if (!model.project)
       return '<div class="welcome"><p class="muted">Open a local folder in VS Code. Moesis works on its saved files.</p></div>';
@@ -2253,11 +2354,11 @@
     const missing = composer && !composer.agentCount;
     return `<div class="welcome">${missing ? `<div class="banner warn"><p>No coding agent was found on this computer. Install the one that you want to use, name the command that starts it, or connect a provider with your own key.</p><div class="actions">${turn.button('Create provider', 'palette', { primary: true, data: { id: 'providers' } })}${turn.button('Open Coding agents', 'palette', { data: { id: 'agents' } })}</div></div>` : ''}
       <h2>What would you like to work on?</h2>
-      ${missing ? '' : `<p>${escape(agentName() || 'Your selected provider')} does the work with the account, tools and permissions that it has. Afterwards Alphanso shows what changed, what depends on it and what is still unverified.</p>`}
+      ${missing ? '' : `<p><strong class="answers-next" data-k="answers-${escape(agentName() ?? '')}">${escape(agentName() || 'Your selected provider')}</strong> does the work with the account, tools and permissions that it has. Afterwards Alphanso shows what changed, what depends on it and what is still unverified.</p>`}
       ${index ? `<p class="muted">${plural(index.files, 'file')} and ${plural(index.relationships, 'relationship')} read${index.partial ? ', with partial coverage' : ''}.</p>` : ''}
       ${index ? `<h3>Pending changes</h3>${changes}` : ''}
       ${model.skills?.length ? `<h3>Work that repeats</h3>${model.skills.map(skillCard).join('')}` : ''}
-      ${sessions?.length ? `<h3>Saved objectives</h3><ul class="plain">${sessions.slice(0, 8).map(item => `<li><button type="button" class="link" data-action="session" data-id="${escape(item.id)}">${escape(item.objective)}</button><span class="muted">${escape(time(item.updatedUtc))}</span></li>`).join('')}</ul>` : ''}</div>`;
+      ${sessions?.length ? `<h3>Continue an earlier objective</h3><p class="muted">Each one keeps its conversation, changes and checks. Inside it, Objectives at the top brings you back here.</p><ul class="objectives">${sessions.slice(0, 8).map(objectiveRow).join('')}</ul>` : ''}</div>`;
   }
 
   /** Replaces the contents of a panel only when they differ, with the open sections, the control in use and typed text kept. */
@@ -2352,6 +2453,18 @@
     return pressing || Boolean(chosen && !chosen.isCollapsed && document.getElementById('live')?.contains(chosen.anchorNode));
   }
 
+  /** Whether the page is on its way to the end, because the reader asked for it. */
+  let returning = false;
+
+  function toLatest() {
+    const conversation = document.getElementById('conversation');
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    returning = !still;
+    // The button goes away at the end, so the keyboard stays with the conversation.
+    conversation.focus({ preventScroll: true });
+    conversation.scrollTo({ top: conversation.scrollHeight, behavior: still ? 'instant' : 'smooth' });
+  }
+
   /** Runs a change of the conversation and keeps its end in view when the reader was at the end. */
   function following(change, always = false) {
     const scroller = document.getElementById('conversation');
@@ -2366,12 +2479,28 @@
   let pendingFrame;
   /** The notice of Alphanso that the developer put away in this run. */
   let dismissedAdvice;
+  /** The switch is visible as soon as somebody else is chosen, before a message leaves. */
+  let chosenFirst;
+  function nextAnswerer() {
+    if (!model.session) {
+      // A new objective has nothing to pass on. The line only confirms who was chosen since the page opened.
+      const now = agentName();
+      if (now && chosenFirst?.project !== model.project?.identity)
+        chosenFirst = { project: model.project?.identity, agent: now };
+      return now && chosenFirst.agent !== now ? turn.live.next({ empty: true, from: chosenFirst.agent, to: now }) : '';
+    }
+    chosenFirst = undefined;
+    const from = model.session.turn?.messages.length ? model.composer?.handoffFrom : undefined;
+    return from ? turn.live.next({ from, to: model.composer.profileLabel, without: !handoffFrom() }) : '';
+  }
+
   function renderLive() {
     const { session } = model;
     const live = session?.turn?.live;
     const panel = document.getElementById('live');
     if (!selecting())
-      following(() => redraw(panel, live ? turn.live(live, { answer: live.state === 'local' && !session.turn.messages.at(-1)?.release ? results.answer(session) : '', dismissed: dismissedAdvice }) : ''));
+      following(() => redraw(panel, live ? turn.live(live, { answer: live.state === 'local' && !session.turn.messages.at(-1)?.release ? results.answer(session) : '', dismissed: dismissedAdvice }) : nextAnswerer()));
+    redraw(document.getElementById('context-meter'), turn.live.meter(session?.turn?.meter, live, session?.room));
     for (const clock of panel.querySelectorAll('time[data-began]'))
       clock.textContent = turn.duration(Date.now() - Date.parse(clock.dataset.began));
     const request = document.getElementById('request');
@@ -2441,6 +2570,7 @@
     drawBanner();
     document.getElementById('handoff').innerHTML = session ? turn.handoff(session.handoff) : '';
     document.getElementById('tabs').hidden = !session;
+    document.getElementById('go-home').hidden = !session;
     for (const name of ['conversation', 'evidence']) {
       const button = document.getElementById(`tab-${name}`);
       button.setAttribute('aria-selected', String(tab === name));
@@ -2460,6 +2590,7 @@
         forgetting, live: session.turn.live, messages: session.turn.messages, result: results.card(session.turn.report, session.turn.reporting), savedAnswers: session.savedAnswers, to: agentName()
       }) : session ? '<p class="muted">This objective holds no message.</p>' : welcome());
     }, messages.dataset.objective !== session?.id && Boolean(session));
+    foldable();
     const showFinding = messages.dataset.latest !== latest && session?.turn?.messages.at(-1)?.release;
     messages.dataset.latest = latest;
     renderLive();
@@ -2617,6 +2748,8 @@
       const previousProject = model?.project?.identity;
       const previousSession = model?.session?.id;
       model = message.model;
+      if (model.colors)
+        document.body.dataset.colors = model.colors;
       if (model.project?.identity !== previousProject) {
         layoutKey = '';
         selection = undefined;
@@ -2684,20 +2817,29 @@
   });
   // VS Code changes the theme class in place; the map has its own lights and is drawn again for them.
   const lightTheme = () => document.body.classList.contains('vscode-light') || document.body.classList.contains('vscode-high-contrast-light');
-  let shownLight = lightTheme();
+  /** What the pictures are drawn on. Undefined leaves them the colours of Moesis. */
+  const tones = () => {
+    if (!editorColors())
+      return undefined;
+    const style = getComputedStyle(document.body);
+    const [ground, ink, muted] = ['--surface', '--text', '--muted'].map(name => style.getPropertyValue(name).trim());
+    return { ground, ink, muted };
+  };
+  const themeKey = () => JSON.stringify([lightTheme(), tones()]);
+  let shownTheme = themeKey();
   new MutationObserver(() => {
     if (shellBuilt && !mapOnly)
       grow();
-    if (shownLight === lightTheme())
+    if (shownTheme === themeKey())
       return;
-    shownLight = lightTheme();
+    shownTheme = themeKey();
     if (!model || !shellBuilt || !mapHere())
       return;
     if (pictured(saved.view))
       atlas.redraw();
     else if (saved.view === 'map' && spatial())
       renderCanvas();
-  }).observe(document.body, { attributeFilter: ['class'], attributes: true });
+  }).observe(document.body, { attributeFilter: ['class', 'data-colors', 'data-vscode-theme-id'], attributes: true });
   window.addEventListener('resize', () => {
     if (!model || !shellBuilt)
       return;
@@ -2711,6 +2853,12 @@
   });
   // The map gives way to the conversation in a narrow window and returns with the room for it.
   narrow.addEventListener('change', render);
-  window.addEventListener('moesis-scene-ready', render);
+  window.addEventListener('moesis-scene-ready', () => {
+    if (!shellBuilt || !sceneReady())
+      return;
+    renderMapHead();
+    if (!saved.flat)
+      renderCanvas();
+  });
   post({ type: 'ready' });
 })();

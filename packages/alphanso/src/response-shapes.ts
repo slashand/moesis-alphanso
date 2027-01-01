@@ -298,8 +298,8 @@ export function shapeChanges(before: ProjectIndex, after: ProjectIndex, paths: I
       continue;
     const now = new Map((later ? declaredShapes(later) : []).map(shape => [shape.name, shape]));
     const compared = new Set<string>();
-    // What moved to another file of the project is still there.
-    const moved = (name: string) => [...after.symbols].some(([other, symbols]) => other !== path && symbols.some(symbol => symbol.name === name));
+    // What moved to another file of the project is still there. A file that declared the same name all along took nothing over.
+    const moved = (name: string) => [...after.symbols].some(([other, symbols]) => other !== path && symbols.some(symbol => symbol.name === name) && !before.symbols.get(other)?.some(symbol => symbol.name === name));
     for (const shape of declaredShapes(earlier)) {
       compared.add(shape.name);
       const current = now.get(shape.name);
@@ -341,6 +341,18 @@ function reaching(index: ProjectIndex, paths: Iterable<string>): Set<string> {
   return found;
 }
 
+/** Whether a file gets this name from itself or from another file than `gone`, directly or through one that passes it on. */
+function suppliedElsewhere(index: ProjectIndex, path: string, name: string, gone: string): boolean {
+  const seen = new Set([gone, path]);
+  let current = [path];
+  for (let step = 0; step <= 2 && current.length; step++) {
+    if (current.some(item => index.symbols.get(item)?.some(symbol => symbol.name === name)))
+      return true;
+    current = current.flatMap(item => index.outgoing.get(item) ?? []).map(edge => edge.target).filter(target => !seen.has(target) && seen.add(target));
+  }
+  return false;
+}
+
 /**
  * Saved lines that still use what a structure no longer has, where nothing else in the project declares it. A file that
  * does not import the changed one, such as a client that reads a response over the network, counts only by a telling name
@@ -365,7 +377,7 @@ export function staleUses(index: ProjectIndex, changes: readonly ShapeChange[], 
       const use = whole ? new RegExp(`\\b${word}\\b`) : new RegExp(`(?:(?<!\\bthis)\\.|\\?\\.|->)${word}\\b(?!\\s*\\()|\\[\\s*['"]${word}['"]\\s*\\]|^\\s*(?:const|let|var)\\s*\\{[^}]*\\b${word}\\b[^}]*\\}`);
       for (const source of holding) {
         const basis = near.has(source.path) ? 'import' : distinct && !change.gone && !produced && companions?.test(plainSource(source)) ? 'name' : undefined;
-        if (!basis || source.path === change.path && sameProject || uses.length >= maximumUses)
+        if (!basis || source.path === change.path && sameProject || uses.length >= maximumUses || whole && sameProject && suppliedElsewhere(index, source.path, member, change.path))
           continue;
         const position = plainSource(source).split('\n').findIndex(line => line.length < 4096 && use.test(line.replace(/(?<!\[\s*)(['"])(?:\\.|(?!\1).)*\1/g, '""')));
         if (position >= 0 && !uses.some(item => item.path === source.path && item.line === position + 1 && item.member === member))

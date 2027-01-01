@@ -12,7 +12,8 @@ window.moesisTurn = function(tools) {
     copied: '<path d="M3.500 8.500l3 3 6-7"/>',
     copy: '<path d="M5.500 5.500h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM2.500 10.500v-8a1 1 0 0 1 1-1h7" transform="translate(0 -.5)"/>',
     forget: '<path d="M3 4.500h10M6.500 4.500v-2h3v2M4.500 4.500l.6 9h5.800l.6-9M7 7v4M9 7v4"/>',
-    save: '<path d="M4 2.500h8v11L8 10.200 4 13.500z"/>'
+    save: '<path d="M4 2.500h8v11L8 10.200 4 13.500z"/>',
+    stop: '<rect x="3" y="3" width="10" height="10" rx="1"/>'
   };
   const svg = name => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${icons[name]}</svg>`;
   const tool = (name, label, action, data = '') => `<button type="button" class="glyph" data-action="${action}"${data} aria-label="${label}" title="${label}">${svg(name)}</button>`;
@@ -58,7 +59,15 @@ window.moesisTurn = function(tools) {
         const cited = inside.split(/[,;]\s+/).map(item => /^`?([^`\s][^`]*?):(\d{1,7})(?:\s*[-–]\s*(\d{1,7}))?`?$/.exec(item.trim()));
         return cited.every(match => match && /[./]/.test(match[1])) ? keep(`<span class="cited">${cited.map(match => source(match[1], match[2], match[0].replaceAll('`', ''))).join(' ')}</span>`) : whole;
       })
-      .replace(/`([^`\n]+)`/g, (whole, inside) => keep(codeReference(inside)));
+      .replace(/`([^`\n]+)`/g, (whole, inside) => keep(codeReference(inside)))
+      // A link shows its words. A file of the project opens; an address stays text, because an answer may hold any address.
+      .replace(/(?<!!)\[([^\]\n]{1,300})\]\(<?([^\s()<>]{1,2000})>?\)/g, (whole, words, target) => {
+        const label = words.replaceAll('**', '').replace(/\u0000(\d+)\u0000/g, (mark, position) => parts[Number(position)].replace(/<[^>]*>/g, ''));
+        const file = /^(?![a-z][a-z0-9+.-]*:|[\\/#])([^#?:]+\.[A-Za-z0-9]{1,12})(?:#L(\d{1,7})(?:-L?\d{1,7})?|:(\d{1,7}))?$/i.exec(target);
+        if (file)
+          return keep(source(file[1].replace(/^\.\//, ''), file[2] ?? file[3], label));
+        return /^https?:\/\//i.test(target) ? keep(`<span class="address">${label === target || label + '/' === target ? escape(target) : `${escape(label)} (${escape(target)})`}</span>`) : whole;
+      });
     return escape(marked).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/\u0000(\d+)\u0000/g, (whole, position) => parts[Number(position)]);
   }
 
@@ -246,9 +255,73 @@ window.moesisTurn = function(tools) {
     if (!usage)
       return '';
     return [
-      usage.inputTokens !== undefined && `${number(usage.inputTokens)} tokens read`, usage.cachedTokens ? `${number(usage.cachedTokens)} included from cache` : '', usage.outputTokens !== undefined && `${number(usage.outputTokens)} written`,
+      usage.inputTokens !== undefined && `${number(usage.inputTokens)} tokens read`, usage.cachedTokens ? `${number(usage.cachedTokens)} of them from cache` : '', usage.outputTokens !== undefined && `${number(usage.outputTokens)} written`,
       usage.costUsd !== undefined && `$${usage.costUsd.toFixed(usage.costUsd < 1 ? 4 : 2)} by its own account`
     ].filter(Boolean).join(' · ');
+  }
+
+  const about = tokens => tokens >= 10_000 ? `about ${number(Math.round(tokens / 1000))},000 tokens` : `about ${number(tokens)} tokens`;
+  /** An agent may put its workspace or account in front of the model, in brackets. That part is not for this page. */
+  const modelName = model => String(model ?? '').replace(/^\s*\[[^\]]*\]\s*/, '');
+
+  const wave = '<svg class="switch-wave" width="100%" height="8" aria-hidden="true"><defs><pattern id="switch-wave" width="16" height="8" patternUnits="userSpaceOnUse"><path d="M0 4q4-5 8 0t8 0" fill="none" stroke="currentColor" stroke-width="1.6"/></pattern></defs><rect width="100%" height="8" fill="url(#switch-wave)"/></svg>';
+
+  /**
+   * Another agent, profile or model goes on from here: a wave, who it is, and the wave again. Only the agent is named.
+   * How an agent calls its own model or account belongs to the figures that it reported, never to this line.
+   */
+  function switchMark(change, next = false) {
+    if (!change)
+      return '';
+    const { empty, from, full, passed, same, to, without } = change;
+    const words = same ? 'It keeps its own conversation.'
+      : empty ? `${escape(from)} was chosen before. Nothing was sent yet.`
+      : passed ? `Alphanso passed on ${about(passed)} from ${escape(from)}${full > passed ? ` instead of ${about(full)}` : ''}.`
+      : next && !without ? `Alphanso passes on a short record of the work with ${escape(from)}, not the whole conversation.`
+      : `Nothing from ${escape(from)} ${next ? 'goes' : 'went'} along.`;
+    return `<div class="switch-mark" data-k="switch" role="note"${passed ? ' title="Estimated from the length of the text. The provider counts its own tokens."' : ''}><div class="switch-line">${wave}<strong>${same ? `${escape(to)} changed its model` : `Changed to ${escape(to)}`}</strong>${wave}</div><span>${words}</span></div>`;
+  }
+
+  const short = value => value >= 1e6 ? `${(value / 1e6).toFixed(value < 1e7 ? 1 : 0)}M` : value >= 1000 ? `${Math.round(value / 1000)}k` : number(value);
+  const reported = item => item.inputTokens === undefined && item.outputTokens === undefined ? undefined : (item.inputTokens ?? 0) + (item.outputTokens ?? 0);
+  /** One agent in a few words, as the Alphanso tab says it. */
+  const usedBy = item => [plural(item.messages, 'message'), reported(item) === undefined ? 'usage not reported' : `${short(reported(item))} tokens`, ...item.costUsd === undefined ? [] : [`$${item.costUsd.toFixed(2)}`]].join(' · ');
+
+  /** One agent of this objective: a line with its sum, which opens to a table with a row for each model. */
+  function agentUsage(item, next) {
+    const cell = (value, words = number) => `<td>${value === undefined ? '<span class="muted" title="Not reported">unknown</span>' : words(value)}</td>`;
+    return `<details class="usage-agent" data-key="usage-${escape(item.id)}"><summary title="Show the figures of ${escape(item.label)}"><strong>${escape(item.label)}</strong>${next ? '<span class="usage-next">Answers next</span>' : ''}<span class="usage-sum">${escape(usedBy(item))}</span></summary>
+      <div class="usage-table" tabindex="0" role="group" aria-label="Figures of ${escape(item.label)}"><table><thead><tr>${['Model', 'Messages', 'Read', 'From cache', 'Written', 'Cost'].map(name => `<th scope="col">${name}</th>`).join('')}</tr></thead>
+        <tbody>${item.models.map(row => `<tr><th scope="row">${escape(modelName(row.model) || 'Not reported')}</th>${cell(row.messages)}${cell(row.inputTokens)}${cell(row.cachedTokens)}${cell(row.outputTokens)}${cell(row.costUsd, value => `$${value.toFixed(4)}`)}</tr>`).join('')}</tbody></table></div></details>`;
+  }
+
+  /** The agent that holds the context, in one line. It opens to every agent of this objective. */
+  function meter(state, live, room) {
+    const usage = live?.usage;
+    const agent = live?.agent ?? state?.agent;
+    if (!agent)
+      return '';
+    // The figures of the last answer say nothing about another agent that has not reported yet.
+    const own = !live?.agent || live.agent === state?.agent && live.model === state?.model;
+    const used = usage?.contextTokens ?? (own ? state?.contextTokens : undefined);
+    const limit = usage?.contextLimit ?? (own ? state?.contextLimit : undefined);
+    const share = used !== undefined && limit ? Math.min(100, Math.round(used / limit * 100)) : undefined;
+    const agents = state?.agents ?? [];
+    const holder = agents.find(item => item.label === agent);
+    const full = used === undefined ? '' : `${number(used)}${limit ? ` of ${number(limit)}` : ''} tokens in context`;
+    const words = room?.making ? 'Making room in this conversation. You can keep writing.'
+      : [state?.made && own && used === undefined ? 'Room made' : share !== undefined ? `${share}% of its context` : full || 'Context use not reported', ...holder ? [usedBy(holder)] : []].join(' · ');
+    // Another agent that was chosen meanwhile starts with its own context, so there is nothing to make room in.
+    const offered = room && state?.agentId === room.agentId && own;
+    const larger = offered ? room.windows.filter(item => item.id === room.window || !(limit >= item.tokens)) : [];
+    const busy = room?.busy || room?.making;
+    const who = escape(agent);
+    return `<div class="meter-line"><details class="context-meter" data-key="context-meter"${share >= 80 ? ' data-full="true"' : ''}><summary title="${full ? `${who}: ${full}` : `Show the agents of this objective`}"><strong>${who}</strong>${share === undefined ? '' : `<progress class="meter-bar" max="100" value="${share}" aria-label="Context in use"></progress>`}<span${room?.making ? ' role="status"' : ''}>${escape(words)}</span>${window.moesisIcons.svg('chevron', 12)}</summary>
+      <div class="meter-more">${full ? `<p>${who} has ${full}.${offered && room.can ? ' When it is full, the agent makes room by itself and goes on, unless its own settings say otherwise.' : ''}</p>` : ''}
+      ${larger.map(item => `<p>${item.id === room.window ? `${escape(item.label)} is in use for this conversation.` : `<button type="button" class="link" data-action="room" data-choice="window.${escape(item.id)}"${busy ? ' disabled' : ''}>Use ${escape(item.label)} with ${number(item.tokens)} tokens</button> Same conversation. It can cost more.`}</p>`).join('')}
+      ${agents.map(item => agentUsage(item, item.id === room?.agentId)).join('')}
+      <p>Each agent reports its own figures, for this objective, when an answer ends.${state?.made ? ' The tokens for making room are not included.' : ''}</p></div></details>
+      ${offered && room.can && !state.made && !room.making ? `<button type="button" class="link make-room" data-action="room" data-choice="compact"${busy ? ' disabled' : ''} title="${busy ? `${who} is still at work.` : `${who} shortens its memory of this conversation and goes on here. It uses some of your tokens with ${who}.`}">${window.moesisIcons.svg('raise', 14)}Make room</button>` : ''}</div>`;
   }
 
   const duration = milliseconds => {
@@ -325,7 +398,7 @@ window.moesisTurn = function(tools) {
   function useLine(use, agent) {
     if (!use?.pointed || !use.opened && !use.others)
       return '';
-    return `<p class="work-line" role="note"><strong>Alphanso</strong> pointed at ${plural(use.pointed, 'file')}. ${escape(agent || 'The agent')} visited ${use.opened === use.pointed ? use.pointed === 1 ? 'it' : 'all of them' : use.opened ? `${number(use.opened)} of them` : 'none of them'}${use.others ? ` and to ${plural(use.others, 'other file')}` : ' and to no other'}.</p>`;
+    return `<p class="work-line" role="note"><strong>Alphanso</strong> pointed at ${plural(use.pointed, 'file')}. ${escape(agent || 'The agent')} visited ${use.opened === use.pointed ? use.pointed === 1 ? 'it' : 'all of them' : use.opened ? `${number(use.opened)} of them` : 'none of them'}${use.others ? `${use.opened ? ' and' : ', but'} ${plural(use.others, 'other file')}` : use.opened ? ' and no other file' : ''}.</p>`;
   }
 
   /** Delivery is independent of project tools. Older references do not attest to a wire request. */
@@ -442,8 +515,8 @@ window.moesisTurn = function(tools) {
     const usage = usageText(run.usage);
     const readable = readableText(run);
     const { history, tail } = updates(run.steps, readable, run.dialogue);
-    return `<section class="run" data-k="run-${escape(run.id)}" data-run="${escape(run.id)}" aria-label="Answer of ${escape(run.agent)}">
-      <div class="run-head"><strong>${escape(run.agent)}</strong><span class="muted">${[run.model, time(run.finishedUtc), run.elapsedMs === undefined ? '' : duration(run.elapsedMs)].filter(Boolean).map(escape).join(' · ')}</span>${ended ? `<span class="status ${run.outcome === 'completed' ? 'passed' : ['failed', 'refused'].includes(run.outcome) ? 'failed' : 'stale'}">${ended}</span>` : ''}</div>
+    return `${switchMark(run.change)}<section class="run" data-k="run-${escape(run.id)}" data-run="${escape(run.id)}" aria-label="Answer of ${escape(run.agent)}">
+      <div class="run-head"><strong>${escape(run.agent)}</strong><span class="muted">${[modelName(run.model), time(run.finishedUtc), run.elapsedMs === undefined ? '' : duration(run.elapsedMs)].filter(Boolean).map(escape).join(' · ')}</span>${ended ? `<span class="status ${run.outcome === 'completed' ? 'passed' : ['failed', 'refused'].includes(run.outcome) ? 'failed' : 'stale'}">${ended}</span>` : ''}</div>
       ${receipt(run)}
       ${run.activity?.summary ? `<div data-k="summary"><strong>${escape(run.activity.summary.source)} · Summary</strong>${prose(run.activity.summary.text)}</div>` : ''}
       ${readable !== (run.answer?.text ?? '') ? '<p class="muted">Paragraph breaks estimated from the recorded phases. Copy preserves the original.</p>' : ''}
@@ -502,6 +575,11 @@ window.moesisTurn = function(tools) {
   }
 
   // ---------- A message on its way ----------
+  // What stands around the live part: who answers next, and who holds the context.
+  liveView.next = change => switchMark(change, true);
+  liveView.meter = meter;
+  liveView.stopMark = svg('stop');
+
   const noteActions = { agent: ['Choose who answers', 'choose'], agents: ['Open Coding agents', 'palette'], providers: ['Open Providers', 'palette'], storage: ['Open Storage', 'palette'], terminal: ['Open the agent in a terminal', 'agent-terminal'] };
   const stopped = live => live.state === 'blocked' || live.state === 'local';
 
@@ -523,10 +601,10 @@ window.moesisTurn = function(tools) {
     const adviceKey = health?.advice ? (health.advice.operation ?? '') + ' ' + health.advice.text.replace(/\d+/g, '#') : '';
     const advisory = adviceKey && dismissed !== adviceKey ? health.advice : undefined;
     const working = live.steps.findLast?.(item => item.state === 'running' || item.state === 'pending')?.operation ?? live.steps.at(-1)?.operation;
-    const stop = live.unsupportedStop ? '<span class="muted">Stop in the original session.</span>' : live.stoppable ? `<button type="button" class="secondary" data-action="question" data-step="stop" data-ticket="${escape(live.stopTicket ?? live.ticket)}" aria-label="Stop ${escape(live.agent || 'current')} run" title="${live.inputWindow === 'direct' ? 'Stop local reception. Remote cancellation and charges may continue.' : 'Stop this run in its own agent session.'}">Stop</button>` : '';
+    const stop = live.unsupportedStop ? '<span class="muted">Stop in the original session.</span>' : live.stoppable ? `<button type="button" class="secondary stop-run" data-action="question" data-step="stop" data-ticket="${escape(live.stopTicket ?? live.ticket)}" aria-label="Stop ${escape(live.agent || 'current')} run" title="${live.inputWindow === 'direct' ? 'Stop local reception. Remote cancellation and charges may continue.' : 'Stop this run in its own agent session.'}">${svg('stop')}Stop</button>` : '';
     const agent = live.agent ? `<strong>${escape(live.agent)}</strong>` : '';
     const context = live.usage?.contextTokens !== undefined && live.usage.contextLimit ? `<span class="muted">${Math.round(live.usage.contextTokens / live.usage.contextLimit * 100)}% of its context in use</span>` : '';
-    return `<section class="run live" data-k="run-${escape(live.recordId ?? live.investigation)}" data-state="${escape(live.state)}" aria-label="Message on its way" aria-busy="${!stopped(live)}">
+    return `${switchMark(live.change)}<section class="run live" data-k="run-${escape(live.recordId ?? live.investigation)}" data-state="${escape(live.state)}" aria-label="Message on its way" aria-busy="${!stopped(live)}">
       ${agent || context ? `<div class="run-head">${agent}${context}</div>` : ''}
       ${live.references.length && !stopped(live) ? `<p class="muted">Attached · ${along(live.references, escape)}</p>` : ''}
       ${guideView(live)}
@@ -551,7 +629,7 @@ window.moesisTurn = function(tools) {
       return '';
     if (asked.kind === 'question' && (!asked.questions?.length || asked.questions.some(item => !item.text && !item.title)))
       return `<section class="request" data-ticket="${escape(live.ticket)}">The question is incomplete. Review it in the original session.${button('Cancel', 'reply')}</section>`;
-    const choice = item => `<button type="button" class="${item.effect === 'allow' ? 'primary' : 'secondary'}" data-action="reply" data-choice="${escape(item.id)}">${escape(item.label)}</button>`;
+    const choice = item => `<button type="button" class="${item.effect === 'allow' ? 'primary' : 'secondary'}" data-action="reply" data-choice="${escape(item.id)}">${escape(item.label)}</button>${item.note ? `<p class="muted choice-note">${escape(item.note)}</p>` : ''}`;
     const answerOnly = asked.questions.length && !asked.choices.length;
     const answers = asked.questions.map((item, at) => `<fieldset data-question="${escape(item.id)}"><legend>${item.title && item.text && item.title !== item.text ? `<span class="question-topic muted">${escape(item.title)}</span>` : ''}${escape(item.text || item.title)}</legend>
       ${item.multiple ? '<span class="muted">Select one or more options or write your own answer.</span>' : ''}
@@ -568,7 +646,7 @@ window.moesisTurn = function(tools) {
     const shown = new Set((turn?.messages ?? []).flatMap(message => message.runs).map(run => run.answer?.id));
     const others = savedAnswers.filter(item => !shown.has(item.id));
     return others.length ? `<details class="section" data-key="saved" open><summary>Saved answers (${others.length})</summary>${others.map(item =>
-      `<section class="operator"><div class="head"><strong>${escape(item.profile)}</strong><span class="muted">${[item.model, time(item.observedUtc)].filter(Boolean).map(escape).join(' &middot; ')}</span></div>
+      `<section class="operator"><div class="head"><strong>${escape(item.profile)}</strong><span class="muted">${[modelName(item.model), time(item.observedUtc)].filter(Boolean).map(escape).join(' &middot; ')}</span></div>
       <p class="muted">${escape(item.question)}</p>${answerText(item, savedAnswers)}
       ${item.citations.total ? `<p class="muted">${item.citations.matched} of ${plural(item.citations.total, 'named place')} matched the saved files then.</p>` : ''}
       ${item.notes.length ? `<ul class="turn-notes">${item.notes.map(note => `<li>${escape(note)}</li>`).join('')}</ul>` : ''}</section>`).join('')}</details>` : '';

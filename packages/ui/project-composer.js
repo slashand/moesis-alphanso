@@ -37,7 +37,7 @@ window.moesisComposer = function(page) {
 
   function filterProfiles() {
     const needle = menu.query.trim().toLowerCase();
-    listed((menu.items ?? []).filter(item => item.label.toLowerCase().includes(needle) ||
+    listed(!needle ? menu.items : (menu.items ?? []).filter(item => item.label.toLowerCase().includes(needle) ||
       item.group === 'Your providers' && item.detail.toLowerCase().includes(needle)));
   }
   let message = '';
@@ -214,7 +214,8 @@ window.moesisComposer = function(page) {
   function place() {
     if (!menu)
       return;
-    const anchor = (menu.anchor.getClientRects?.().length === 0 ? field() : menu.anchor).getBoundingClientRect();
+    const bounds = menu.anchor.getBoundingClientRect();
+    const anchor = bounds.width || bounds.height ? bounds : field().getBoundingClientRect();
     const width = Math.min(menu.kind === 'actions' ? 300 : 420, window.innerWidth - 16);
     menu.panel.style.width = `${width}px`;
     menu.panel.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))}px`;
@@ -227,6 +228,7 @@ window.moesisComposer = function(page) {
       return;
     const { anchor, delay, kind, panel, timer } = menu;
     clearTimeout(delay);
+    if (menu.frame !== undefined) cancelAnimationFrame(menu.frame);
     clearTimeout(timer);
     menu = undefined;
     panel.remove();
@@ -253,6 +255,8 @@ window.moesisComposer = function(page) {
     if (kind === 'commands' || kind === 'profile') {
       const search = element('input', 'composer-search');
       search.type = 'search';
+      search.autocomplete = 'off';
+      search.spellcheck = false;
       search.placeholder = kind === 'commands' ? 'Search commands' : 'Search agents and providers';
       search.setAttribute('aria-label', search.placeholder);
       search.maxLength = 200;
@@ -268,12 +272,19 @@ window.moesisComposer = function(page) {
     }
     panel.append(status, list);
     panel.addEventListener('keydown', key);
+    // Read the anchor before changing its expanded state or mounting any rows.
+    if (kind === 'profile' || kind === 'permission')
+      place();
     if (typedMenu(kind))
       anchor.setAttribute('aria-controls', list.id);
     else
       anchor.setAttribute('aria-expanded', 'true');
-    document.body.append(panel);
-    place();
+    // The local choices are synchronous. Mount them together, not as an empty
+    // dialog followed by a focused search field and a second layout for rows.
+    if (kind !== 'profile' && kind !== 'permission') {
+      document.body.append(panel);
+      place();
+    }
   }
 
   /** Asks the host for this menu's rows, or to keep a choice. Only the newest request may change the menu. */
@@ -297,7 +308,22 @@ window.moesisComposer = function(page) {
       asked.status.textContent = 'No reply. Close this list and open it again.';
     }, asked.kind === 'permission' ? agentWait : listWait);
     clearTimeout(asked.delay);
-    asked.delay = setTimeout(() => post({ type: 'composerMenu', kind: asked.kind, project: asked.project, query: asked.kind === 'profile' ? '' : asked.query, ticket: asked.ticket, choice, revision: choice ? asked.revision : undefined }), asked.kind === 'file' ? 80 : 0);
+    if (asked.frame !== undefined) cancelAnimationFrame(asked.frame);
+    const deliver = () => {
+      asked.frame = undefined;
+      asked.delay = setTimeout(() => {
+        if (asked !== menu || asked.ticket === undefined) return;
+        if (['permission', 'profile'].includes(asked.kind) && asked.context !== menuContext())
+          return close(true);
+        post({ type: 'composerMenu', kind: asked.kind, project: asked.project, query: asked.kind === 'profile' ? '' : asked.query, ticket: asked.ticket, choice, revision: choice ? asked.revision : undefined });
+      }, asked.kind === 'file' ? 80 : 0);
+    };
+    // Both local controls are already usable. Do not race their first frame
+    // with an inventory response. Explicit choices always go straight to the host.
+    if (!choice && asked.kind === 'permission')
+      asked.frame = requestAnimationFrame(deliver);
+    else
+      deliver();
   }
 
   function activate(position) {
@@ -334,8 +360,13 @@ window.moesisComposer = function(page) {
 
   /** Rows under the name of their group, in the order in which the groups first appear. */
   function grouped(items, draw) {
-    return [...new Set(items.map(item => item.group))].map(name => {
-      const rows = items.filter(item => item.group === name).map(draw);
+    const groups = new Map();
+    for (const item of items) {
+      if (!groups.has(item.group))
+        groups.set(item.group, []);
+      groups.get(item.group).push(draw(item));
+    }
+    return [...groups].map(([name, rows]) => {
       if (!name)
         return rows;
       const group = element('div', 'composer-group');
@@ -362,11 +393,58 @@ window.moesisComposer = function(page) {
     }).flat();
   }
 
-  function listed(items) {
+  function listed(items, opening = false) {
     const { kind, list } = menu;
-    const focused = list.contains(document.activeElement) ? document.activeElement : undefined;
-    const scroll = list.scrollTop;
-    const rows = grouped(items, listedRow);
+    const choice = kind === 'profile' || kind === 'permission';
+    if (choice) {
+      // The host still owns revision and authorization. Reuse only this open
+      // menu's unchanged buttons; never keep an old label, grant or handler.
+      const previous = menu.drawn;
+      // Permission discovery prepends the current agent's modes to the two
+      // local checks. Keep those exact live nodes, their focus and scroll state.
+      const extra = items.length - (previous?.length ?? 0);
+      const prepend = kind === 'permission' && extra > 0 && previous?.length === menu.local.length &&
+        items.slice(0, extra).every(item => item.group === 'Agent permissions');
+      const same = previous && menu.drawnQuery === menu.query && (extra === 0 || prepend) &&
+        previous.every((old, index) => {
+          const item = items[index + extra];
+          return old.id === item.id && old.label === item.label && old.detail === item.detail &&
+            old.available === item.available && old.group === item.group;
+        });
+      menu.drawn = items;
+      menu.drawnQuery = menu.query;
+      if (same) {
+        if (prepend) {
+          const enabled = [];
+          const modes = grouped(items.slice(0, extra), item => {
+            const button = listedRow(item);
+            menu.buttons.set(item.id, button);
+            if (!button.disabled) enabled.push(button);
+            return button;
+          });
+          list.prepend(...modes);
+          menu.options.unshift(...enabled);
+        }
+        for (let i = extra; i < items.length; i++) {
+          const selected = Boolean(items[i].selected);
+          if (selected === Boolean(previous[i - extra].selected)) continue;
+          const button = menu.buttons.get(items[i].id);
+          button.setAttribute('aria-selected', String(selected));
+          if (selected) button.append(glyph('check'));
+          else button.lastElementChild.remove();
+        }
+        menu.status.textContent = !items.length && menu.query.trim() ? 'Nothing matches.' : '';
+        return;
+      }
+      menu.buttons = new Map();
+    }
+    const focused = !opening && list.contains(document.activeElement) ? document.activeElement : undefined;
+    const scroll = opening ? 0 : list.scrollTop;
+    const rows = grouped(items, item => {
+      const button = listedRow(item);
+      if (choice) menu.buttons.set(item.id, button);
+      return button;
+    });
     // After an @, Alphanso can be named like a file. Such a message stays on this computer.
     if (kind === 'file' && ['alphanso', 'moesis'].some(name => name.startsWith(menu.query.trim().toLowerCase()))) {
       const direct = row({ role: 'option', label: '@alphanso', detail: 'Alphanso answers on this computer. No agent gets this message.', run: () => mention({ kind: 'file', path: 'alphanso' }) });
@@ -374,27 +452,42 @@ window.moesisComposer = function(page) {
       rows.unshift(direct);
     }
     if (kind === 'profile' && !menu.query.trim()) {
-      if (!menu.loading && !items.some(item => item.group === 'Coding agents' || item.group === 'Your providers'))
+      if (!opening && !menu.loading && !items.some(item => item.group === 'Coding agents' || item.group === 'Your providers'))
         menu.status.textContent = 'No agent or provider is set up on this computer.';
       rows.push(...grouped([{ group: 'More', label: 'Add a coding agent', detail: 'Name the command that starts it.' }], item => row({ role: 'option', ...item, run: () => palette('agents') })), row({ role: 'option', label: 'Your providers', detail: 'Use a model with your own key, or a server on this computer.', run: () => palette('providers') }));
     }
     list.replaceChildren(...rows);
-    list.classList.remove('stale');
-    menu.options = [...list.querySelectorAll('[role="option"]')].filter(option => !option.disabled);
-    if (items.length)
-      menu.status.textContent = '';
-    else if (kind === 'file' || menu.query.trim())
-      menu.status.textContent = kind === 'file' ? 'No file or folder matches.' : 'Nothing matches.';
+    if (opening && kind === 'permission') {
+      // The two built-in rows are already ordered and enabled. No second DOM walk.
+      menu.options = [...menu.buttons.values()];
+    } else {
+      list.classList.remove('stale');
+      menu.options = [...list.querySelectorAll('[role="option"]')].filter(option => !option.disabled);
+    }
+    if (!opening) {
+      if (items.length)
+        menu.status.textContent = '';
+      else if (kind === 'file' || menu.query.trim())
+        menu.status.textContent = kind === 'file' ? 'No file or folder matches.' : 'Nothing matches.';
+    }
     if (focused) {
       const match = menu.options.find(item => focused.dataset.choice ? item.dataset.choice === focused.dataset.choice : item.textContent === focused.textContent);
       (match ?? menu.search ?? menu.anchor).focus({ preventScroll: true });
     }
-    list.scrollTop = scroll;
+    if (opening) {
+      document.body.append(menu.panel);
+      menu.search?.focus({ preventScroll: true });
+    } else {
+      list.scrollTop = scroll;
+    }
     if (kind === 'file')
       activate(0);
+    else if (opening && kind === 'permission')
+      menu.options[0]?.focus({ preventScroll: true });
     else if (!menu.search && document.activeElement === menu.anchor)
       (menu.options.find(option => option.getAttribute('aria-selected') === 'true') ?? menu.options[0])?.focus({ preventScroll: true });
-    place();
+    if (!opening && !choice)
+      place();
   }
 
   function replied(reply) {
@@ -543,7 +636,6 @@ window.moesisComposer = function(page) {
     }
     if (kind !== 'actions') {
       build(kind, button, kind === 'profile' ? 'Who answers' : 'Permissions');
-      menu.search?.focus({ preventScroll: true });
       // These local choices need no discovery. Only the host can apply them.
       menu.items = kind === 'profile' ? [
         { id: 'local', label: 'Local only', detail: 'No agent gets the message. You see what Alphanso finds on this computer.', group: 'On this computer only', available: true, selected: destination?.()?.local }
@@ -552,8 +644,7 @@ window.moesisComposer = function(page) {
         { id: 'read-only', label: 'Run no checks', detail: 'Alphanso reads the project and runs nothing.', group: 'Checks by Alphanso', available: true }
       ];
       menu.local = menu.items;
-      listed(menu.items);
-      menu.status.textContent = '';
+      listed(menu.items, true);
       ask();
       return;
     }
@@ -660,11 +751,18 @@ window.moesisComposer = function(page) {
     if (!target)
       return;
     const rows = message?.sources ?? [];
+    // Most input events have no sources. Leave an already empty preview alone:
+    // changing its title and live-region text invalidates both composer views.
+    if (!rows.length && target.hidden && !target.textContent && !target.title && !target.getAttribute('aria-label'))
+      return;
     target.hidden = !rows.length;
     const details = rows.map(item => item.path + ':' + item.line + ' · ' + item.reason);
     target.textContent = rows.length ? (message.local ? 'Can answer locally' : message.scope) + ' · ' + rows[0].path + ':' + rows[0].line + (rows.length > 1 ? ' +' + (rows.length - 1) : '') : '';
     target.title = details.join('\n');
-    target.setAttribute('aria-label', target.textContent + ' ' + target.title);
+    if (rows.length)
+      target.setAttribute('aria-label', target.textContent + ' ' + target.title);
+    else
+      target.removeAttribute('aria-label');
   }
 
   function typed() {
@@ -804,8 +902,14 @@ window.moesisComposer = function(page) {
       return;
     }
     predict();
-    if (project() === scope) return;
-    scope = project();
+    const next = project();
+    if (next === scope) return;
+    // The first model has already drawn the input and its controls. Only
+    // tear down and redraw if there was a previous scope or a pending action.
+    const initial = scope === undefined && !attachment && !attaching && !question && !menu &&
+      !message && !warning && !unanswered && !asWritten && dismissed === undefined && !warnedAbout;
+    scope = next;
+    if (initial) return;
     clearTimeout(question?.timer);
     asWritten = attachment = attaching = dismissed = question = unanswered = warnedAbout = undefined;
     message = '';
@@ -821,6 +925,12 @@ window.moesisComposer = function(page) {
   };
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('focusin', outside);
+  // Revocation can leave no enabled option and return focus to the anchor.
+  // Keep Escape available there, without taking keys from the editor.
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu && event.target === menu.anchor && !typedMenu(menu.kind))
+      key(event);
+  });
   window.addEventListener('resize', place);
   window.addEventListener('message', ({ data }) => {
     if (data?.type === 'composerMenu')

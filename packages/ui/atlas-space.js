@@ -354,7 +354,7 @@ window.moesisAtlasSpace = function(scene) {
         continue;
       used.add(name);
       placed.push({ room, x, y });
-      context.fillStyle = light ? '#f8fbfff2' : '#0b1427e8';
+      context.fillStyle = scene.tones?.ground ?? (light ? '#f8fbfff2' : '#0b1427e8');
       context.fillRect(x - room / 2, y - 9, room, 18);
       context.fillStyle = shade;
       context.fillRect(x - room / 2, y - 9, 3, 18);

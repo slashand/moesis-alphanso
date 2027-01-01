@@ -76,6 +76,8 @@ type OverviewAdapter = {
     profileAvailable: boolean;
     profileLabel: string
   }>;
+  /** Who worked in a project, the latest first. */
+  used(identity: string): Promise<NonNullable<SidebarModel['engine']>['used']>;
   openLegacy(taskId: string): Promise<unknown>;
   changed: vscode.Event<unknown>;
   // Older account adapters already include the full picker in the initial response.
@@ -304,7 +306,7 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
     }));
     const last = service.lastSession(chosen.identity);
     const active = listed?.sessions.find(item => item.id === last);
-    const strategy = await adapter.strategy(chosen.identity, active).catch(() => undefined);
+    const [strategy, used] = await Promise.all([adapter.strategy(chosen.identity, active).catch(() => undefined), adapter.used(chosen.identity).catch(() => [])]);
     const currentId = blanks.some(item => item.active) ? undefined : (objectives.find(item => item.id === last) ?? objectives.find(item => item.status === 'running'))?.id;
     const suggestion = active && currentId === active.id && !listed?.unreadable.length && vscode.workspace.isTrusted
       ? await adapter.workspace.followUp(chosen, active).catch(() => undefined) : undefined;
@@ -316,7 +318,7 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
         vscode.workspace.getConfiguration('editor').get<string>('accessibilitySupport') === 'on',
       blanks, savedAnswers: savedAnswers.map(({ id, model, profile, question, savedUtc, session }) => ({ id, model, profile, question, savedUtc, session })),
       objectives, objectivesAvailable: Boolean(listed), earlier: earlier.slice(0, 12),
-      engine: strategy && { agentId: strategy.agentId, agents: strategy.agents, available: strategy.profileAvailable, local: strategy.local, permission: strategy.permissionLabel, profile: strategy.profileLabel, profileId: strategy.profileId, session: last ?? '' }
+      engine: strategy && { agentId: strategy.agentId, agents: strategy.agents, available: strategy.profileAvailable, local: strategy.local, permission: strategy.permissionLabel, profile: strategy.profileLabel, profileId: strategy.profileId, session: last ?? '', used: used.slice(0, 6) }
     };
   }
 
@@ -341,7 +343,10 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
       try {
         while (view?.visible && pending) {
           pending = false;
+          const requested: vscode.WebviewView = view;
           const model = await collect().catch((): SidebarModel | undefined => undefined);
+          if (requested !== view)
+            continue;
           if (model)
             post(model);
           else if (view)
@@ -379,12 +384,6 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
           void view?.webview.postMessage(preview);
         return;
       }
-      case 'ready':
-        // The page shows its own saved model first; the last model from this window replaces it without waiting.
-        posted = '';
-        if (latest)
-          post(latest);
-        return;
       case 'newObjective':
         return adapter.workspace.newObjective(chosen?.identity);
       case 'submit': {
@@ -541,6 +540,16 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
     const request = decodeRequest(value);
     if (!request)
       return;
+    if (request.type === 'ready') {
+      // Attachment already requested a collection. Replay only this view's model
+      // if it completed before the renderer subscribed, not a second disk scan.
+      if (posted && latest) {
+        posted = '';
+        post(latest);
+      } else if (!collecting)
+        refresh();
+      return;
+    }
     if (request.type === 'composerMenu' || request.type === 'submit' || request.type === 'contextPreview')
       return handle(request).catch(() => undefined);
     const before = error + notice;
@@ -551,7 +560,7 @@ export function registerOverview(context: vscode.ExtensionContext, adapter: Over
     } catch (failure) {
       error = failureText(failure, 'Moesis could not complete that action.');
     }
-    if (error + notice !== before || request.type === 'ready' || request.type === 'voice' || request.type === 'voiceInstall')
+    if (error + notice !== before || request.type === 'voice' || request.type === 'voiceInstall')
       refresh();
   }
 

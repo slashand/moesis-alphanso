@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
 import type { AccountService } from './account.js';
+import { pageColors } from './page-colors.js';
 import { atlasOf, projectAtlas } from './project-atlas.js';
 import type { ProjectAtlas } from './project-atlas.js';
 import type { Pictures } from './project-pictures.js';
@@ -132,7 +133,7 @@ export function registerProjectMaps(context: vscode.ExtensionContext, service: P
     next.webview.html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src ${next.webview.cspSource}; style-src ${next.webview.cspSource}; script-src 'nonce-${nonce}'; worker-src blob:">
   ${styles.map(name => `<link rel="stylesheet" href="${address(name)}">`).join('')}<title>Map of a public repository</title></head>
-  <body class="map-page"><div id="map-app"></div>${scripts.map(name => `<script nonce="${nonce}" src="${address(name)}"></script>`).join('')}</body></html>`;
+  <body class="map-page" data-colors="${pageColors()}"><div id="map-app"></div>${scripts.map(name => `<script nonce="${nonce}" src="${address(name)}"></script>`).join('')}</body></html>`;
     next.webview.onDidReceiveMessage(async (message: unknown) => {
       try {
         await handle((message ?? {}) as Record<string, unknown>);

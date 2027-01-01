@@ -310,7 +310,7 @@ export function composerService(context: vscode.ExtensionContext, service: Proje
     if (!live && !direct)
       offered.push({ id: 'connect', label: 'Connect for agent permissions', detail: 'No live session. Start the agent without sending a message.', available: true, selected: false, group });
     else if (!offered.length)
-      offered.push({ id: 'agent', label: live?.permission ?? 'Set in the agent', detail: 'This session offers no modes.', available: false, selected: false, group });
+      offered.push({ id: 'agent', label: live?.permission ?? 'Set in the agent', detail: 'This agent lets you change it only in its own settings. Your Moesis plan does not limit it.', available: false, selected: false, group });
     return [...offered, ...checks];
   }
 

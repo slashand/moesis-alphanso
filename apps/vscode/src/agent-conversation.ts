@@ -10,7 +10,7 @@ import {
   answerId, changedFiles, commandFacts, commandPaths, compareVersions, guideNote, guideUse, lastConversation, pastCommands, projectInsight, releaseEvidence, reviewAgentAnswer, shapeChanges, workDone
 } from '@moesis/alphanso/project-workspace';
 import type {
-  AgentTurn, AgentTurnStep, AgentTurnStore, ContextDelivery, TurnActivity, AnswerReceiptStore, AnswerReview, CommandFacts, HeldAnswer, PastCommand, ProjectIndex, ProjectSession, WorkDone, WorkGuide, WorkReport
+  AgentTurn, AgentTurnStep, AgentTurnStore, ContextDelivery, TurnActivity, AnswerReceiptStore, AnswerReview, CommandFacts, HeldAnswer, PastCommand, ProjectIndex, ProjectSession, WorkDone, WorkGuide, WorkReport, ContextSwitch
 } from '@moesis/alphanso/project-workspace';
 import { AgentFailure } from '@moesis/moesis/agents';
 import { projectFile } from '@moesis/workspace/project-source';
@@ -121,8 +121,8 @@ export type TurnExtras = {
   delegated?: true;
   /** Saved project files. */
   files: readonly string[];
-  /** The handoff of what another agent did here. */
-  handoff: boolean;
+  /** What another agent did here goes along. `auto` attaches it only when somebody else answered last. */
+  handoff: boolean | 'auto';
   /** How many files the developer added to this message. It stays after they left, so a retry knows they are gone. */
   added?: number;
   /** Count and selected delivery form only, safe to retain when the payload is dropped. */
@@ -221,14 +221,41 @@ type Live = {
   request?: AgentRequest;
   steps: Map<string, LiveStep>;
   thinking: boolean;
+  switched?: AgentTurn['switched'];
   usage?: AgentUsage
 };
+
+/** A message that reached somebody. */
+const reached = (turn: AgentTurn) => !['not-sent', 'sign-in'].includes(turn.outcome);
+
+/** Who answered before a message, when another agent, profile or model answers this one. */
+function changeOf(run: AgentTurn, before: AgentTurn | undefined) {
+  const same = before?.agent.id === run.agent.id;
+  const renewed = run.switched?.renewed;
+  if (!before || same && !renewed && (!before.model || !run.model || before.model === run.model))
+    return undefined;
+  return { same, renewed, from: before.agent.label, fromModel: before.model, to: run.agent.label, toModel: run.model, passed: run.switched?.passed, full: run.switched?.full };
+}
+
+/** What each agent or model reported for one objective, and how full the context of the last one is. */
+function meterOf(turns: readonly AgentTurn[]) {
+  const by = new Map<string, { agent: string; model?: string; messages: number; cachedTokens?: number; inputTokens?: number; outputTokens?: number; costUsd?: number }>();
+  const add = (left: number | undefined, right: number | undefined) => right === undefined ? left : (left ?? 0) + right;
+  for (const { agent, model, usage } of turns) {
+    const key = JSON.stringify([agent.id, model]);
+    const row = by.get(key) ?? { agent: agent.label, model, messages: 0 };
+    by.set(key, { ...row, messages: row.messages + 1, inputTokens: add(row.inputTokens, usage?.inputTokens), cachedTokens: add(row.cachedTokens, usage?.cachedTokens),
+      outputTokens: add(row.outputTokens, usage?.outputTokens), costUsd: add(row.costUsd, usage?.costUsd) });
+  }
+  const last = turns.at(-1);
+  return last && { rows: [...by.values()], agentId: last.agent.id, agent: last.agent.label, model: last.model, contextTokens: last.usage?.contextTokens, contextLimit: last.usage?.contextLimit };
+}
 
 type Adapter = {
   deck?: OnDeck;
   after?(subject: TurnSubject, next: NonNullable<TurnExtras['followUp']>, text: string): Promise<boolean>;
   scope(): string;
-  agents: Pick<CodingAgents, 'converse' | 'outcome'>;
+  agents: Pick<CodingAgents, 'converse' | 'outcome'> & Partial<Pick<CodingAgents, 'current' | 'release'>>;
   /** Whether the developer lets the context from Alphanso go along. */
   briefs(): boolean;
   choice?(): ContextDelivery['preference'];
@@ -236,8 +263,8 @@ type Adapter = {
   composer: Pick<ComposerService, 'log' | 'selection'>;
   /** What Alphanso finds about a message in the saved project before an agent starts. */
   guide(subject: TurnSubject, turns: readonly AgentTurn[]): Promise<WorkGuide | undefined>;
-  /** The handoff of an objective as text. */
-  handoff(project: WorkspaceProject, session: ProjectSession): Promise<string | undefined>;
+  /** What the recipient missed in an objective, in the words of Alphanso. */
+  handoff(project: WorkspaceProject, session: ProjectSession, recipient: string, turns: readonly AgentTurn[]): Promise<Partial<Omit<ContextSwitch, 'text'>> & Pick<ContextSwitch, 'text'> | undefined>;
   /** An agent went to another place of the project. */
   moved(project: string): void;
   /** Requests that an earlier version sent to a model by itself. They stay readable and are never repeated. */
@@ -390,7 +417,7 @@ function askedIn(session: ProjectSession): {
   }
   return asked;
 }
-const references = ({ added, addedLabel, brief, files, handoff }: TurnExtras) => [...files, ...(added ? [addedLabel ?? addedFilesLabel(added)] : []), ...(handoff ? ['Handoff'] : []), ...(brief ? [contextName] : [])];
+const references = ({ added, addedLabel, brief, files, handoff }: TurnExtras) => [...files, ...(added ? [addedLabel ?? addedFilesLabel(added)] : []), ...(handoff === true ? ['Handoff'] : []), ...(brief ? [contextName] : [])];
 const ended = (state: string) => ['completed', 'failed', 'denied', 'stopped'].includes(state);
 const saved = ({ operation, command, output, summary, error, diff, limitation, answerOffset, began, ended: end, kind, paths, state, title, tool, reused, offsetMs, exitCode }: LiveStep): AgentTurnStep => ({
   operation, command, output, summary, error, diff, limitation, answerOffset, kind, state, title, paths, tool, reused, offsetMs, ...(exitCode === undefined ? {} : { exitCode }), ...(end === undefined ? {} : { ms: end - began })
@@ -414,6 +441,10 @@ export function agentConversations(adapter: Adapter) {
   const rebuilt = new Map<string, AgentRun>();
   /** The brief that a conversation received last, so the same one is not sent twice. */
   const briefed = new WeakMap<Conversation['session'], string>();
+  /** Objectives whose next message starts a new conversation with the same agent, by the agent that was asked. */
+  const renewals = new Map<string, string>();
+  /** The larger window that was chosen for an objective, so a conversation that opens again keeps it. */
+  const windows = new Map<string, { agent: string; id: string }>();
   let disposed = false;
 
   const keyOf = (project: string, session: string) => `${project}/${session}`;
@@ -618,7 +649,7 @@ export function agentConversations(adapter: Adapter) {
 
   async function finish({ index: before, project, session }: TurnSubject, turn: Live, conversation: Conversation, record: AgentTurn, end: AgentEnd): Promise<void> {
     const store = adapter.turns();
-    const { contextRequests, cachedTokens, costUsd, inputTokens, outputTokens } = { ...turn.usage, ...end.usage };
+    const { contextLimit, contextRequests, contextTokens, cachedTokens, costUsd, inputTokens, outputTokens } = { ...turn.usage, ...end.usage };
     const steps = [...turn.steps.values()].map(step => {
       const item = saved(step);
       return !ended(item.state) ? { ...item, state: end.outcome === 'stopped' ? 'stopped' : 'unknown' } : item;
@@ -627,7 +658,7 @@ export function agentConversations(adapter: Adapter) {
     const health = turn.health.view();
     const closed = await store.close(record, {
       delivery: turn.delivery, activity: { ...turn.lifecycle.receipt(), firstResultMs: health.firstResultMs, summary: health.summary }, dialogue: turn.dialogue.length ? turn.dialogue : undefined,
-      outcome: end.outcome, detail: end.detail, elapsedMs: turn.health.view().elapsedMs, model: conversation.session.model, usage: { contextRequests, cachedTokens, costUsd, inputTokens, outputTokens },
+      outcome: end.outcome, detail: end.detail, elapsedMs: turn.health.view().elapsedMs, model: conversation.session.model, usage: { contextLimit, contextRequests, contextTokens, cachedTokens, costUsd, inputTokens, outputTokens },
       ...(turn.answer.trim() ? { answer: { cut: turn.cut, text: turn.answer } } : {}), steps
     });
     live.delete(keyOf(project.identity, session.id));
@@ -712,12 +743,26 @@ export function agentConversations(adapter: Adapter) {
     try {
       turn.lifecycle.enter('dispatch');
       await addressed();
-      const last = lastConversation((await turnsOf(project.identity, session.id)).filter(item => item.activityScope === turn.scope), session.id, agentId);
+      const earlier = (await turnsOf(project.identity, session.id)).filter(item => item.activityScope === turn.scope);
+      const last = lastConversation(earlier, session.id, agentId);
+      const previous = earlier.filter(reached).at(-1);
+      const changed = Boolean(previous && previous.agent.id !== agentId);
       if (disposed || turn.cancelled || turn.scope !== adapter.scope() || adapter.permitted?.(project) === false)
         throw new AgentFailure('failed', 'The project or account is no longer active.');
-      conversation = await agents.converse(key, agentId, project.root, last?.conversation, profileId);
+      const renewed = Boolean(last) && !changed && !turn.extras.followUp && renewals.get(key) === agentId;
+      const leave = renewed ? agents.release?.(key) : undefined;
+      conversation = await agents.converse(key, agentId, project.root, renewed ? undefined : last?.conversation, profileId);
+      leave?.();
       turn.conversation = conversation;
-      const handoff = turn.extras.handoff ? await adapter.handoff(project, session) : undefined;
+      const wanted = windows.get(key);
+      if (wanted?.agent === agentId && conversation.session.window !== wanted.id)
+        await conversation.session.setWindow?.(wanted.id).catch(() => { turn.notices.push(`${conversation!.agent.label} did not accept the larger window again. It uses its own.`); });
+      const passes = turn.extras.handoff === 'auto' || renewed ? (changed || renewed) && adapter.briefs() : turn.extras.handoff;
+      // A new conversation of the same agent knows nothing, so it gets the record as another agent would.
+      const passed = passes ? await adapter.handoff(project, session, renewed ? '' : agentId, earlier) : undefined;
+      const handoff = passed?.text;
+      turn.extras = { ...turn.extras, handoff: Boolean(handoff) };
+      turn.switched = changed || renewed ? { from: previous!.agent.label, fromModel: previous!.model, full: passed?.full, passed: passed?.passed, ...(renewed ? { renewed } : {}) } : undefined;
       if (turn.cancelled || disposed || turn.scope !== adapter.scope())
         throw new AgentFailure('failed', 'The message was stopped or the account changed.');
       const { id, mode } = conversation.session;
@@ -746,12 +791,13 @@ export function agentConversations(adapter: Adapter) {
       turn.extras = { ...turn.extras, brief: Boolean(brief) && !turn.familiar,
         addedLabel: reviewed && addedFilesLabel(reviewed.parts.length, reviewed, conversation.session.pictures === true) };
       turn.brief = turn.extras.brief ? brief : undefined;
-      if (last && id !== last.conversation)
+      if (last && !renewed && id !== last.conversation)
         turn.notices.push(`${conversation.agent.label} could not go on with its earlier conversation, so it starts a new one.`);
       record = await store.open({
         delivery: turn.delivery,
         activityScope: turn.scope, delegated: turn.extras.delegated,
         project: project.identity, session: session.id, investigation: turn.investigation, agent: { id: conversation.agent.id, label: conversation.agent.label, mode: conversation.session.mode, version: conversation.view().version },
+        ...(turn.switched ? { switched: turn.switched } : {}),
         conversation: id, continued: id === last?.conversation, sentUtc: new Date().toISOString(), text: { bytes: Buffer.byteLength(turn.text), sha256: hash(turn.text) },
         references: references({ ...turn.extras, handoff: Boolean(handoff) }), ...(brief && turn.guide?.look.length ? { guided: turn.guide.look.map(({ path }) => path) } : {}), tools: conversation.tools, before: before?.identity ?? ''
       });
@@ -787,7 +833,7 @@ export function agentConversations(adapter: Adapter) {
       const end = await conversation.session.send({
         async reviewActive() {
           const now = await composer.selection(project.identity, { session });
-          return active() && adapter.briefs() === enabled && now.agentId === agentId &&
+          return vscode.workspace.isTrusted && active() && adapter.briefs() === enabled && now.agentId === agentId &&
             (!selection || now.profileId === selection.profileId && now.permission === selection.permission);
         },
         active, contextOff: !enabled, objective: releaseObjective(subject, turn.text), ...(turn.familiar && conversation.session.retainsContext ? { reuseContext: true } : {}),
@@ -802,6 +848,8 @@ export function agentConversations(adapter: Adapter) {
         adapter.refresh();
       });
       turn.sending = false;
+      if (sent)
+        renewals.delete(key);
       agents.outcome?.(agentId, end.outcome);
       if (end.conclusion) {
         // The verified conclusion replaces the whole draft. Its text follows all operations.
@@ -926,7 +974,7 @@ export function agentConversations(adapter: Adapter) {
       if (turn?.extras.added || !turn && (await turnsOf(project.identity, session.id)).some(item => item.investigation === ticket && item.references?.some(reference => addedFilesPattern.test(reference))))
         throw new Error('This message had files added to it, and they are not kept. Add them to a new message.');
       const previous = turn?.extras ?? {
-        files: [], handoff: false,
+        files: [], handoff: 'auto' as const,
         delegated: (await turnsOf(project.identity, session.id)).find(item => item.investigation === ticket && item.delegated)?.delegated
       };
       return submit(subject, { ...previous, brief: !previous.delegated && adapter.briefs() }, here);
@@ -968,6 +1016,7 @@ export function agentConversations(adapter: Adapter) {
       brief: turn.brief, familiar: turn.familiar, guide: turn.guide, use: turn.guide?.look.length && (turn.brief || turn.familiar) ? guideUse(turn.guide.look.map(({ path }) => path), turn.places.map(({ path }) => path)) : undefined, work: workDone(steps),
       agent: turn.conversation?.agent.label, answer: turn.answer, began: new Date(turn.began).toISOString(), investigation: turn.investigation, note: turn.note, notices: turn.notices, plan: turn.plan,
       references: references(turn.extras), request: turn.request, state: turn.state,
+      change: turn.switched && { ...turn.switched, same: turn.switched.renewed === true, to: agent, toModel: turn.conversation?.session.model }, model: turn.conversation?.session.model,
       steps: steps.map(step => ({
         ...saved(step), began: new Date(step.began).toISOString(), facts: step.facts, quiet: step.quiet
       })), thinking: turn.thinking, ticket: turn.ticket, usage: turn.usage
@@ -993,18 +1042,20 @@ export function agentConversations(adapter: Adapter) {
     const own = history?.turns.filter(item => item.session === session.id) ?? [];
     const ended = own.filter(item => item.outcome !== 'open');
     const last = ended.at(-1);
+    const answered = ended.filter(item => reached(item) && item.activityScope === adapter.scope());
     const { pending = false, report = undefined } = last?.after === undefined ? {} : adapter.report(subject, last);
     return {
       deck: adapter.deck?.view({ scope: adapter.scope(), project: project.identity, session: session.id }, turn?.target),
       suggestion: !turn && !history?.unreadable && own.at(-1)?.project === project.identity
         ? nextQuestion(own.at(-1), adapter.scope(), latestOf(session).id, subject.index?.identity, evidence) : undefined,
       activity: recordedRuns(history?.turns, adapter.scope(), project.identity, session.id, history?.unreadable),
-      live: turn && turn.scope === adapter.scope() ? describe(turn) : undefined, report, reporting: pending,
+      live: turn && turn.scope === adapter.scope() ? describe(turn) : undefined, report, reporting: pending, meter: meterOf(answered),
       messages: askedIn(session).map(item => ({
         insight: subject.index && latestOf(session).indexIdentity === subject.index.identity && item.ids.includes(latestOf(session).id) ? projectInsight(subject.index, item.question) : undefined,
         release: subject.index && item.ids.includes(latestOf(session).id) ? releaseEvidence(subject.index, item.question) : undefined,
         id: turn && item.ids.includes(turn.investigation) ? turn.investigation : item.id, question: item.question, observedUtc: item.observedUtc,
         runs: ended.filter(run => item.ids.includes(run.investigation)).map(run => ({
+          change: changeOf(run, answered[answered.indexOf(run) - 1]),
           agentManaged: !run.agent.id.startsWith(ownProfileId('')), activity: run.activity, delivery: run.delivery, tools: run.tools, summary: partialResult(run, item.question, subject.index && item.ids.includes(latestOf(session).id) && releaseEvidence(subject.index, item.question) ? '' : session.investigations.find(entry => entry.id === run.investigation && entry.indexIdentity === run.before)?.report?.comparison),
           advice: run.outcome === 'limit' ? undefined : advice[run.outcome], agent: run.agent.label, answer: run.answer && { ...run.answer, id: savedId(run) },
           changed: run.changed?.map(change => {
@@ -1038,6 +1089,53 @@ export function agentConversations(adapter: Adapter) {
         return false;
       await cancel(turn);
       return true;
+    },
+    /** How the context of the agent that answers next can get more room. Reading it opens and sends nothing. */
+    room(project: string, session: string, agentId: string | undefined) {
+      const key = keyOf(project, session);
+      const open = agents.current?.(key);
+      if (!agentId || agentId === 'local')
+        return undefined;
+      const own = open?.agent.id === agentId ? open.session : undefined;
+      return { agentId, busy: running(live.get(key)), known: own !== undefined, renewed: renewals.get(key) === agentId, shares: adapter.briefs(),
+        window: own?.window, windows: own?.windows ?? [] };
+    },
+    /** Makes room as the developer chose. A new conversation begins with the next message, never by itself. */
+    async makeRoom(project: WorkspaceProject, session: ProjectSession, choice: string): Promise<void> {
+      const key = keyOf(project.identity, session.id);
+      const { agentId, profileId } = await composer.selection(project.identity, { session });
+      if (!agentId || adapter.permitted?.(project) === false)
+        throw new AgentFailure('missing', 'Choose who answers first.');
+      if (running(live.get(key)))
+        throw new AgentFailure('failed', 'The agent is still at work. Make room when it is done.');
+      if (choice === 'fresh')
+        renewals.set(key, agentId);
+      else if (choice === 'keep')
+        renewals.delete(key);
+      else {
+        const last = lastConversation((await turnsOf(project.identity, session.id)).filter(item => item.activityScope === adapter.scope()), session.id, agentId);
+        const conversation = await agents.converse(key, agentId, project.root, last?.conversation, profileId);
+        if (choice.startsWith('window.')) {
+          const id = choice.slice('window.'.length);
+          if (!conversation.session.setWindow || !conversation.session.windows?.some(item => item.id === id))
+            throw new AgentFailure('failed', 'This window is not offered any more. Open this menu again.');
+          await conversation.session.setWindow(id);
+          windows.set(key, { agent: agentId, id });
+        }
+      }
+      adapter.refresh();
+    },
+    /** Who worked in a project, the latest first, with the figures that each one reported itself. */
+    async used(project: string) {
+      const { turns } = await adapter.turns().list(project).catch(() => ({ turns: [] as readonly AgentTurn[] }));
+      const by = new Map<string, { id: string; label: string; lastUtc: string; messages: number; tokens?: number; costUsd?: number }>();
+      for (const { agent, sentUtc, usage } of turns.filter(item => reached(item) && item.activityScope === adapter.scope())) {
+        const row = by.get(agent.id) ?? { id: agent.id, label: agent.label, lastUtc: sentUtc, messages: 0 };
+        const tokens = usage?.inputTokens === undefined && usage?.outputTokens === undefined ? undefined : (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+        by.set(agent.id, { ...row, label: agent.label, lastUtc: sentUtc > row.lastUtc ? sentUtc : row.lastUtc, messages: row.messages + 1,
+          tokens: tokens === undefined ? row.tokens : (row.tokens ?? 0) + tokens, costUsd: usage?.costUsd === undefined ? row.costUsd : (row.costUsd ?? 0) + usage.costUsd });
+      }
+      return [...by.values()].sort((left, right) => right.lastUtc.localeCompare(left.lastUtc));
     },
     destination(project: string, session: string) {
       const turn = live.get(keyOf(project, session));

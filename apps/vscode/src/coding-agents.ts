@@ -237,6 +237,11 @@ export function codingAgents(context: vscode.ExtensionContext, home: Pick<Client
     /** What is known about a conversation of this window, without opening one. */
     state: (key: string): ConversationView | undefined => current(key)?.view(),
     current,
+    /** Whether an agent can shorten a conversation on request, without starting its program to find out. */
+    async makesRoom(id: string): Promise<boolean> {
+      const agent = await find(id);
+      return agent?.protocol === 'app-server' || agent?.id === 'claude';
+    },
     /** Moves a conversation that was opened before the first message to the objective of that message. */
     adopt(from: string, to: string): void {
       const pending = conversations.get(from);

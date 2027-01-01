@@ -42,7 +42,7 @@ export type CheckEnvironment = Readonly<{
 /** A saved engineering document with the state it describes. The text never changes after it is saved. */
 export type EngineeringReport = Readonly<{
   id: string;
-  kind: 'delivery' | 'handoff' | 'pull-request' | 'readiness';
+  kind: 'delivery' | 'handoff' | 'pull-request' | 'push-review' | 'readiness';
   title: string;
   createdUtc: string;
   indexIdentity: string;

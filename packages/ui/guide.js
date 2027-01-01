@@ -4,7 +4,6 @@
   const vscode = acquireVsCodeApi();
   const app = document.getElementById('app');
   const { images, logo } = app.dataset;
-  const { svg } = window.moesisIcons;
   let pages = [];
   let site = '';
   let place = { page: 'index' };
@@ -66,32 +65,40 @@
       button.textContent = 'Ask about this';
       heading.append(button);
     }
-    app.querySelector('.rail [aria-current]')?.scrollIntoView({ block: 'nearest' });
+    // A newly mounted rail already starts at the introduction. Avoid forcing
+    // layout between the DOM replacement and the browser's first frame.
+    if (at > 0)
+      app.querySelector('.rail [aria-current]')?.scrollIntoView({ block: 'nearest' });
   }
 
-  function go(next, focus = true) {
+  function go(next, focus = true, announce = true) {
     const moved = next.page !== place.page || !app.querySelector('article');
     place = pageOf(next.page) ? next : { page: 'index' };
     vscode.setState(place);
-    vscode.postMessage({ type: 'at', ...place });
+    if (announce)
+      vscode.postMessage({ type: 'at', ...place });
     if (moved)
       draw();
     const main = app.querySelector('main');
     const target = place.section && document.getElementById(place.section);
     if (target)
       target.scrollIntoView({ block: 'start' });
-    else
+    else if (!moved)
       main.scrollTop = 0;
     if (focus)
       main.focus({ preventScroll: true });
-    mark();
+    if (moved && !target)
+      app.querySelector('aside a')?.setAttribute('data-current', '');
+    else
+      mark();
   }
 
   /** The outline follows the section that is being read. */
   function mark() {
     const main = app.querySelector('main');
     const headings = [...app.querySelectorAll('article > h2[id]')];
-    const current = headings.filter(item => item.getBoundingClientRect().top < main.getBoundingClientRect().top + 90).at(-1) ?? headings[0];
+    const top = main.getBoundingClientRect().top + 90;
+    const current = headings.findLast(item => item.getBoundingClientRect().top < top) ?? headings[0];
     for (const link of app.querySelectorAll('aside a'))
       link.toggleAttribute('data-current', link.dataset.section === current?.id);
   }
@@ -156,8 +163,30 @@
       ({ pages, site } = data);
       index = undefined;
       go(data.place, false);
-    } else if (data?.type === 'go')
+    } else if (data?.type === 'go' && pages.length)
       go(data.place);
   });
-  vscode.postMessage({ type: 'ready' });
+  // Decode locally without another host round trip. Older webviews and an
+  // unreadable seed can still request the original book over the message channel.
+  async function unpack(encoded) {
+    const bytes = typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(encoded)
+      : Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Response(stream).json();
+  }
+
+  const seed = document.getElementById('guide-data');
+  const requestBook = () => vscode.postMessage({ type: 'ready' });
+  if (seed) {
+    const book = unpack(seed.content.textContent);
+    seed.remove();
+    book.then(data => {
+      ({ pages, site } = data);
+      const page = pages[Number(seed.dataset.page)] ?? pageOf('index');
+      const section = page.headings[Number(seed.dataset.section)]?.id;
+      go({ page: page.slug, ...section ? { section } : {} }, false, false);
+      vscode.postMessage({ type: 'ready', ...place });
+    }, requestBook);
+  } else
+    requestBook();
 })();

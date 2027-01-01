@@ -599,7 +599,7 @@ window.moesisAtlas = function(page) {
       pen.clearRect(0, 0, layer.width, layer.height);
       pen.setTransform(ratio * camera.scale, 0, 0, ratio * camera.scale, ratio * camera.x, ratio * camera.y);
       find = plots.paint(pen, width, height, {
-        active, activity: shown.activity, angle: camera.angle, chosenPair, colorBy: choices.color, edited, font: getComputedStyle(document.body).fontFamily, frame, graph, layout, light: light(), list, metric: choices.metric, other, spatial: space, tilt: camera.tilt, view: picture, zoom: camera.scale,
+        active, activity: shown.activity, angle: camera.angle, chosenPair, colorBy: choices.color, edited, font: getComputedStyle(document.body).fontFamily, frame, graph, layout, light: light(), tones: page.tones?.(), list, metric: choices.metric, other, spatial: space, tilt: camera.tilt, view: picture, zoom: camera.scale,
         trace(from, to, color, bend) {
           if (traces.length < 90)
             traces.push({ bend, color, from, to });
@@ -759,8 +759,11 @@ window.moesisAtlas = function(page) {
     return graph.areas.slice(0, 8).map((area, at) => `<button type="button" class="atlas-area" data-atlas="area" data-value="${escape(area)}"><i class="area-${at}" data-color="${light[at]}"></i>${escape(area)}</button>`).join('') + (graph.areas.length > 8 ? `<span class="muted">and ${graph.areas.length - 8} more</span>` : '');
   }
 
+  /** Another view took this place. An answer that arrives late is kept for the next time and never drawn over it. */
+  let away = false;
+
   function draw() {
-    if (!container?.isConnected)
+    if (away || !container?.isConnected)
       return;
     if (!container.querySelector('.atlas'))
       shell();
@@ -852,6 +855,7 @@ window.moesisAtlas = function(page) {
       const moved = container !== place || view !== next.view || !place.querySelector('.atlas');
       const before = JSON.stringify(shown);
       container = place;
+      away = false;
       if (project !== next.project) {
         stop();
         [active, difference, graph, identity, problem, project, stories] = [undefined, undefined, undefined, undefined, '', next.project, []];
@@ -902,7 +906,10 @@ window.moesisAtlas = function(page) {
         open('bubbles');
       draw();
     },
-    hide: stop,
+    hide() {
+      away = true;
+      stop();
+    },
     redraw: draw
   };
 };

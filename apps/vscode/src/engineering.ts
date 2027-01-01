@@ -1,9 +1,10 @@
 import {
-  AgentTurnStore, architectureSnapshot, checkStandings, criterionStandings, decideSignedVerdict, deliveryDocument, externalStandings, handoffDocument, mergeExternalChecks, parseExternalChecks, pullRequestDocument,
-  readinessDocument, spaceOf, validateBoundary, verificationPlan
+  AgentTurnStore, architectureSnapshot, checkStandings, contextSwitch, criterionStandings, decideSignedVerdict, deliveryDocument, externalStandings, handoffDocument, mergeExternalChecks, parseExternalChecks, pullRequestDocument,
+  pushReviewDocument, readinessDocument, spaceOf, validateBoundary, verificationPlan
 } from '@moesis/alphanso/project-workspace';
-import type { EngineeringReport, ProjectEngineering, ProjectIndex, ProjectReference, ProjectSession } from '@moesis/alphanso/project-workspace';
+import type { AgentTurn, ContextSwitch, EngineeringReport, ProjectEngineering, ProjectIndex, ProjectReference, ProjectSession, PushReview } from '@moesis/alphanso/project-workspace';
 import { projectFile } from '@moesis/workspace/project-source';
+import { reviewPush } from '@moesis/workspace/push-state';
 import type { ProjectReviews } from '@moesis/workspace/work-facts';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
@@ -62,6 +63,16 @@ type Reviewed = {
   value?: ProjectReviews
 };
 
+/** A review before a push, with the state of the project that it describes. */
+type PushView = {
+  pending: boolean;
+  error?: string;
+  review?: PushReview;
+  at?: string;
+  index?: string;
+  commit?: string
+};
+
 /** The saved handoffs of one objective, as the project page shows them beside the question. */
 export type HandoffLine = {
   changed: vscode.Event<void>;
@@ -76,7 +87,9 @@ export type HandoffLine = {
   list(chosen: WorkspaceProject): Promise<void>;
   show(chosen: WorkspaceProject, session: ProjectSession, id: string): Promise<void>;
   /** The state of an objective in the words of a handoff, prepared now and not saved. */
-  text(chosen: WorkspaceProject, session: ProjectSession): Promise<string>
+  text(chosen: WorkspaceProject, session: ProjectSession): Promise<string>;
+  /** What the agent or model that answers next missed, small enough to go along with a message. */
+  pass(chosen: WorkspaceProject, session: ProjectSession, recipient: string, turns: readonly AgentTurn[]): Promise<ContextSwitch | undefined>
 };
 
 /**
@@ -101,6 +114,7 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
   const alerts = new Map<string, number>();
   const observing = new Set<string>();
   const reviews = new Map<string, Reviewed>();
+  const pushes = new Map<string, PushView>();
   let panel: vscode.WebviewPanel | undefined;
   let identity: string | undefined;
   let tab: EngineeringTab = 'overview';
@@ -262,7 +276,7 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
         return { ...shown, history: { query, results: grants['investigation.history'] ? await views.history(scope, query) : [] } };
       case 'reports':
         base ||= await defaultBase(chosen.root) ?? '';
-        return { ...shown, reports: await views.reports(scope, base) };
+        return { ...shown, reports: { ...await views.reports(scope, base), push: pushOf(scope) } };
       case 'costs':
         // Managed counts come from the account and stay apart from what the developer's own agents reported. Unknown is not zero.
         return { ...shown, managed: status.state === 'entitled' ? await usage().catch(() => undefined) : undefined };
@@ -336,6 +350,24 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
       project: scope.chosen, base: against, revision: scope.revision, files, standings, external: externalStandings(scope.records.external, scope.revision),
       coverage: verificationPlan(scope.index, files.map(file => ({ path: file.path, status: file.status })), standings),
       objective: current?.objective, decisions: (current ? shared.withoutNotes(current).decisions ?? [] : []).map(decision => decision.text)
+    });
+  }
+
+  /** The last review before a push in this window, and whether the project is still what it described. */
+  function pushOf(scope: EngineeringScope) {
+    const known = pushes.get(scope.chosen.identity);
+    return known && { pending: known.pending, error: known.error, at: known.at, review: known.review, stale: known.review !== undefined && scope.read && (known.index !== scope.index.identity || known.commit !== scope.revision.commit) };
+  }
+
+  /** Compares the local work with origin. It reads Git and saved files on this computer, and the page stays usable meanwhile. */
+  function comparePush(scope: EngineeringScope): void {
+    const { chosen, index, revision } = scope;
+    const pending: PushView = { ...pushes.get(chosen.identity), pending: true, error: undefined };
+    pushes.set(chosen.identity, pending);
+    void reviewPush(chosen.root, index, base || undefined).then((review): PushView => ({ pending: false, review, at: new Date().toISOString(), index: index.identity, commit: revision.commit }), (failure): PushView => ({ pending: false, error: failureText(failure, 'The work could not be compared with origin.') })).then(done => {
+      if (pushes.get(chosen.identity) === pending)
+        pushes.set(chosen.identity, done);
+      render();
     });
   }
 
@@ -684,6 +716,16 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
       case 'prepareHandoff':
         // A handoff the developer asks for is local and free. Only automatic ones are part of a plan.
         return showReport(scope, await handoff(scope, request.session));
+      case 'reviewPush':
+        // Like a handoff, this is local and free: it asks no service and uses no tokens.
+        base = request.base.trim();
+        return comparePush(scope);
+      case 'savePushReview': {
+        const review = pushes.get(chosen.identity)?.review;
+        if (!review)
+          throw new Error('Review the work first.');
+        return showReport(scope, await saveReport(scope, { kind: 'push-review', title: `${review.state.branch ?? 'Work'} against ${review.state.base}`.slice(0, 200), markdown: pushReviewDocument(review) }));
+      }
       case 'preparePullRequest':
         await requireGrant('pr.summary');
         base = request.base.trim();
@@ -818,6 +860,11 @@ export function registerEngineering(context: vscode.ExtensionContext, adapter: A
     },
     list: chosen => open(chosen.identity, 'reports'),
     text: async (chosen, session) => handoffText(await views.scopeOf(chosen), session),
+    async pass(chosen, session, recipient, turns) {
+      const scope = await views.scopeOf(chosen);
+      const standings = checkStandings(scope.runs.filter(run => run.sessionId === session.id));
+      return contextSwitch({ session, turns, recipient, standings, criteria: criterionStandings(session.criteria ?? [], standings, scope.index) });
+    },
     async show(chosen, session, id) {
       const report = (await handoffsOf(chosen, session)).find(item => item.id === id);
       if (!report)
