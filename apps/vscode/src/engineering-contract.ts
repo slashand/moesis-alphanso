@@ -376,6 +376,13 @@ export type EngineeringRequest =
     session: string
   }
   | Bound & {
+    type: 'reviewPush';
+    base: string
+  }
+  | Bound & {
+    type: 'savePushReview'
+  }
+  | Bound & {
     type: 'preparePullRequest';
     base: string
   }
@@ -462,6 +469,8 @@ const contract: Record<Exclude<EngineeringRequest['type'], 'guide' | 'plans' | '
   prepareReadiness: {},
   automaticHandoffs: { on: flag },
   prepareHandoff: { session: record },
+  reviewPush: { base: text(200) },
+  savePushReview: {},
   preparePullRequest: { base: text(200) },
   prepareDelivery: { days: whole(1, 366) },
   startAgents: { steps: several(selection) },

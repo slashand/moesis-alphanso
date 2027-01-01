@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { channel } from 'node:diagnostics_channel';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import * as vscode from 'vscode';
 import type { EngineeringTab } from './engineering-contract.js';
 
@@ -41,14 +44,37 @@ export const guideOfTab: Readonly<Record<EngineeringTab, string>> = {
   shared: 'team', machines: 'machines', history: 'handoffs', reports: 'release', costs: 'usage'
 };
 
-function shell(webview: vscode.Webview, extension: vscode.Uri): string {
+const timing = channel('moesis.guide');
+type Renderer = { css: string; script: string };
+const compress = promisify(gzip);
+
+// Only these fixed assets in the installed extension enter nonce-bearing elements.
+// Only packaged guide data enters the inert template. Deep links and restored state
+// select numeric positions in that data, never HTML or script source.
+async function renderer(extension: vscode.Uri): Promise<Renderer> {
+  const [css, script] = await Promise.all(['guide.css', 'guide.js'].map(name =>
+    readFile(vscode.Uri.joinPath(extension, 'media', name).fsPath, 'utf8')));
+  if (/<\/style/i.test(css) || /<\/script/i.test(script))
+    throw new Error('Invalid guide renderer assets.');
+  return { css, script };
+}
+
+// The webview transport copies and reparses its entire HTML document. Send one
+// compact inert string instead of HTML-escaping the book or reading it per page.
+async function packagedData(source: Buffer | string): Promise<string> {
+  return (await compress(source, { level: 1 })).toString('base64');
+}
+
+function shell(webview: vscode.Webview, extension: vscode.Uri, assets: Renderer,
+  data: string, page: number, section: number): string {
   const nonce = randomUUID().replaceAll('-', '');
   const media = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(extension, 'media', name)).toString();
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
-  <link rel="stylesheet" href="${media('guide.css')}"><title>Guide</title></head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src ${webview.cspSource}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
+  <style nonce="${nonce}">${assets.css}</style><title>Guide</title></head>
   <body><div id="app" data-logo="${media('moesis-icon.png')}" data-images="${webview.asWebviewUri(vscode.Uri.joinPath(extension, 'guide', 'images')).toString()}"><p class="loading">Opening the guide…</p></div>
-  <script nonce="${nonce}" src="${media('icons.js')}"></script><script nonce="${nonce}" src="${media('guide.js')}"></script></body></html>`;
+  <template id="guide-data" data-page="${page}" data-section="${section}">${data}</template>
+  <script nonce="${nonce}">${assets.script}</script></body></html>`;
 }
 
 /**
@@ -56,11 +82,31 @@ function shell(webview: vscode.Webview, extension: vscode.Uri): string {
  * it or coming from a link changes nothing. A question goes into the composer as text, and only the developer sends it.
  */
 export function registerGuide(context: vscode.ExtensionContext, ask: (draft: string) => Promise<void>) {
+  let assets: Promise<Renderer> | undefined;
   let panel: vscode.WebviewPanel | undefined;
   let guide: Promise<Guide> | undefined;
+  let data: Promise<string> | undefined;
   let place: Place = { page: 'index' };
 
   const read = () => guide ??= readFile(vscode.Uri.joinPath(context.extensionUri, 'guide', 'guide.json').fsPath, 'utf8').then(text => JSON.parse(text) as Guide);
+
+  // The first panel needs both forms. Compress the original bytes while the
+  // host parses the book. A draft-only deep link still needs just the text.
+  function prepare(): Promise<string> {
+    if (data) return data;
+    let payload: Promise<string>;
+    if (guide) {
+      payload = guide.then(book => packagedData(JSON.stringify(book)));
+    } else {
+      const bytes = readFile(vscode.Uri.joinPath(context.extensionUri, 'guide', 'guide.json').fsPath);
+      payload = bytes.then(packagedData);
+      guide = bytes.then(source => JSON.parse(source.toString('utf8')) as Guide)
+        .catch(error => { guide = undefined; throw error; });
+    }
+    data = Promise.all([guide, payload]).then(([, encoded]) => encoded)
+      .catch(error => { data = undefined; throw error; });
+    return data;
+  }
 
   /** The place when this version has it: an unknown page gives the introduction, an unknown section the top of its page. */
   async function known({ page, section }: Place): Promise<Place> {
@@ -76,48 +122,86 @@ export function registerGuide(context: vscode.ExtensionContext, ask: (draft: str
     return `About "${heading?.text ?? page.title}" in the Moesis guide (${site}/docs${page.slug === 'index' ? '' : `/${page.slug}`}${heading ? `#${heading.id}` : ''}):\n${text.split('\n').map(line => `> ${line}`).join('\n')}\n\nHow does this apply to this project?`;
   }
 
-  async function receive(message: unknown): Promise<void> {
-    if (!message || typeof message !== 'object')
+  async function receive(sender: vscode.WebviewPanel, message: unknown, mark: (phase: string) => void): Promise<void> {
+    if (panel !== sender || !message || typeof message !== 'object')
       return;
     const { name, page, section, type } = message as Record<string, unknown>;
     const at = typeof page === 'string' ? { page, ...typeof section === 'string' ? { section } : {} } : undefined;
     if (type === 'ready') {
+      mark('ready');
       const { pages, site } = await read();
-      place = await known(place);
-      await panel?.webview.postMessage({ type: 'guide', pages, place, site });
-    } else if (type === 'at' && at)
-      place = await known(at);
-    else if (type === 'ask' && at)
-      await ask(await draft(await known(at)));
-    else if (type === 'image' && typeof name === 'string' && imageName.test(name))
+      const destination = await known(place);
+      if (sender !== panel) return;
+      place = destination;
+      // The first page is already interactive. A concurrent open may have changed
+      // its destination during navigation. Older renderers still need the pages.
+      if (!at)
+        await sender.webview.postMessage({ type: 'guide', pages, place, site });
+      else if (at.page !== place.page || at.section !== place.section)
+        await sender.webview.postMessage({ type: 'go', place });
+      mark('sent');
+    } else if (type === 'at' && at) {
+      const destination = await known(at);
+      if (sender === panel) place = destination;
+    } else if (type === 'ask' && at) {
+      const text = await draft(await known(at));
+      if (sender === panel) await ask(text);
+    } else if (type === 'image' && typeof name === 'string' && imageName.test(name))
       await vscode.commands.executeCommand('vscode.open', vscode.Uri.joinPath(context.extensionUri, 'guide', 'images', name));
   }
 
-  function attach(next: vscode.WebviewPanel): void {
+  async function attach(next: vscode.WebviewPanel): Promise<void> {
+    const started = performance.now();
+    const mark = (phase: string) => {
+      if (timing.hasSubscribers) timing.publish({ phase, elapsed: performance.now() - started });
+    };
+    mark('attach');
     panel = next;
     next.iconPath = vscode.Uri.joinPath(context.extensionUri, 'media', 'moesis-icon.png');
     next.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media'), vscode.Uri.joinPath(context.extensionUri, 'guide')] };
-    next.webview.html = shell(next.webview, context.extensionUri);
-    next.webview.onDidReceiveMessage(message => receive(message).catch(failure => {
+    const messages = next.webview.onDidReceiveMessage(message => receive(next, message, mark).catch(failure => {
       console.error('Moesis guide:', String(failure));
       void vscode.window.showErrorMessage(failure instanceof Error ? failure.message : 'The guide could not do this.');
-    }), undefined, context.subscriptions);
+    }));
     next.onDidDispose(() => {
+      messages.dispose();
       if (panel === next)
         panel = undefined;
-    }, undefined, context.subscriptions);
+    });
+    try {
+      const encoded = prepare();
+      const [contents, pages, payload] = await Promise.all([
+        assets ??= renderer(context.extensionUri).catch(error => {
+          assets = undefined;
+          throw error;
+        }),
+        read().then(value => value.pages),
+        encoded
+      ]);
+      if (panel !== next) return;
+      mark('assets');
+      const page = pages.findIndex(item => item.slug === place.page);
+      const section = pages[page]?.headings.findIndex(item => item.id === place.section) ?? -1;
+      next.webview.html = shell(next.webview, context.extensionUri, contents, payload, page, section);
+      mark('mounted');
+    } catch (error) {
+      if (panel === next) next.dispose();
+      throw error;
+    }
   }
 
   async function open(requested: Place = { page: 'index' }): Promise<void> {
     if (!panel) {
       // Validate the destination when the webview is ready, not while restoring the editor.
       place = requested;
-      attach(vscode.window.createWebviewPanel(viewType, 'Moesis Guide', vscode.ViewColumn.Active, { enableFindWidget: true, retainContextWhenHidden: true }));
-    } else {
-      place = await known(requested);
-      await panel?.webview.postMessage({ type: 'go', place });
+      return attach(vscode.window.createWebviewPanel(viewType, 'Moesis Guide', vscode.ViewColumn.Active, { enableFindWidget: true, retainContextWhenHidden: true }));
     }
-    panel?.reveal();
+    const current = panel;
+    const destination = await known(requested);
+    if (panel !== current) return;
+    place = destination;
+    await current.webview.postMessage({ type: 'go', place });
+    if (panel === current) current.reveal();
   }
 
   context.subscriptions.push(
@@ -125,7 +209,7 @@ export function registerGuide(context: vscode.ExtensionContext, ask: (draft: str
     vscode.window.registerWebviewPanelSerializer(viewType, {
       async deserializeWebviewPanel(restored, state: Partial<Place> | undefined) {
         place = { page: String(state?.page ?? 'index'), section: typeof state?.section === 'string' ? state.section : undefined };
-        attach(restored);
+        await attach(restored);
       }
     })
   );

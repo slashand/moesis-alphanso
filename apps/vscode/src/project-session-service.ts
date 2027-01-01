@@ -449,6 +449,10 @@ export function projectSessionService(context: vscode.ExtensionContext, intellig
     const searched = searchMentions(question).replace(/(^|\s)@(?=\S)/g, '$1');
     const focus = attachment?.path ?? options.focus ?? (options.whole ? undefined : questionFocus(current, searched, previous));
     const changes = intelligence.changesFor(chosen.folder) ?? [];
+    // This edition traverses the graph in the editor. Recheck trust after the
+    // asynchronous index and session reads, before processing their contents.
+    if (!vscode.workspace.isTrusted)
+      throw new Error('Trust this workspace to let Alphanso read the project.');
     const report = investigateProject(current, searched, changes, focus);
     const checks = projectCheckPlan(current, report, Boolean(focus));
     await work.still(admission);

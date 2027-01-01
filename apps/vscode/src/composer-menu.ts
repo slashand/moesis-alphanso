@@ -154,7 +154,7 @@ export async function composerMenu(request: ComposerMenuRequest, chosen: Workspa
     const offered = request.kind === 'permission' ? await composer.permissionRows(chosen, asked, request.ticket)
       : await composer.menuRows(chosen, asked, request.ticket, progress && (items => progress(reply({ items, partial: true }))));
     return reply({
-      items: offered.filter(item => item.label.toLowerCase().includes(needle) ||
+      items: !needle ? offered : offered.filter(item => item.label.toLowerCase().includes(needle) ||
         item.group === 'Your providers' && item.detail.toLowerCase().includes(needle))
     });
   } catch (error) {

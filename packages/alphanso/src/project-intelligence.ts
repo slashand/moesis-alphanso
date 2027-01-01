@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { releaseEvidence } from './release-evidence.js';
 import { versionFindings } from './version-comparison.js';
-import { projectLineFacts } from './project-relationships.js';
+import { projectAliases, projectLineFacts } from './project-relationships.js';
 import type { ProjectPackages, ProjectRelationship } from './project-relationships.js';
 
 export { projectRelationshipCoverage } from './project-relationships.js';
@@ -100,6 +100,7 @@ export function indexProject(paths: readonly string[], sources: readonly Project
       // An unreadable manifest contributes no package facts.
     }
   }
+  const aliases = projectAliases(sources);
   function append(map: Map<string, ProjectRelationship[]>, key: string, value: ProjectRelationship) {
     const list = map.get(key) ?? [];
     list.push(value);
@@ -111,7 +112,7 @@ export function indexProject(paths: readonly string[], sources: readonly Project
       line++;
       if (value.length > 4096)
         continue;
-      const facts = projectLineFacts(source.path, value, line, files, packages);
+      const facts = projectLineFacts(source.path, value, line, files, packages, aliases);
       if (facts.symbol) {
         const list = symbols.get(source.path) ?? [];
         list.push({ path: source.path, line, name: facts.symbol });
@@ -218,6 +219,14 @@ function checksFor(index: ProjectIndex, starting: readonly string[], impact: rea
 
 /** Retrieve evidence across a project and derive affected consumers and candidate checks without making any execution claim. */
 export function investigateProject(index: ProjectIndex, question: string, changes: readonly ProjectChange[] = [], focus?: string): ProjectInvestigation {
+  const prepared = prepareInvestigation(index, question, changes, focus);
+  return prepared.finish(impacts(prepared.graph, prepared.starting));
+}
+
+/** Freeze the actual query roots and graph, including deleted paths, for a host-owned traversal.
+ * The same deterministic report builder applies to local and process-backed execution.
+ */
+export function prepareInvestigation(index: ProjectIndex, question: string, changes: readonly ProjectChange[] = [], focus?: string) {
   if (focus && !index.sources.has(focus))
     throw new Error('The chosen file is no longer in the project. Refresh the investigation.');
   const changed = new Set(changes.map(change => change.path));
@@ -238,11 +247,12 @@ export function investigateProject(index: ProjectIndex, question: string, change
   const starting = focus ? [focus] : question.trim() ? ordered.slice(0, 5).map(finding => finding.path) : [...changed];
   const absent = question.trim() ? [] : starting.filter(path => !index.paths.has(path));
   const impactIndex = absent.length ? indexProject([...index.paths, ...absent], [...index.sources.values()], index.partial) : index;
-  const impact = impacts(impactIndex, starting);
-  return {
-    identity: index.identity, ...(comparison ? { comparison } : {}), question, findings, changes: changes.slice(0, 30), impact: impact.slice(0, 24),
-    checks: checksFor(index, starting, impact), sourcesRead: index.sources.size, relationships: index.relationships, partial: index.partial
-  };
+  return { graph: impactIndex, starting, finish(impact: ProjectImpact[]): ProjectInvestigation {
+    return {
+      identity: index.identity, ...(comparison ? { comparison } : {}), question, findings, changes: changes.slice(0, 30), impact: impact.slice(0, 24),
+      checks: checksFor(index, starting, impact), sourcesRead: index.sources.size, relationships: index.relationships, partial: index.partial
+    };
+  } };
 }
 
 /** Choose source files by observed relevance for the host's existing exact-payload approval flow. */

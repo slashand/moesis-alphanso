@@ -70,11 +70,32 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
   // project keeps its own objectives.
   const sharedConfiguration = resolve(context.globalStorageUri.fsPath, 'developer-configuration');
   const store = new FileStore(directory, undefined, { sharedConfigurationDirectory: sharedConfiguration });
-  // Providers and profiles saved in this project by an earlier version join the shared configuration once.
-  await store.adoptConfiguration().then(result => {
-    if (result.conflicts)
-      console.warn(`Moesis kept ${result.conflicts} shared configuration entries over this project's differing copies; they are saved under ${resolve(sharedConfiguration, 'conflicts')}.`);
-  }, error => console.error('Moesis could not adopt this project\'s providers into the shared configuration', String(error)));
+  // These modules are required for both entry points. Resolve their independent
+  // imports alongside configuration adoption, before registering any handlers.
+  // This also avoids yielding to queued account and inventory work between imports.
+  const [
+    { registerSuite },
+    { projectSessionService },
+    { registerProjectWorkspace },
+    { composerService, localOnly },
+    { sharedWork },
+    { registerEngineering },
+    { registerOverview },
+    { registerWorkPackages },
+  ] = await Promise.all([
+    import('./suite.js'),
+    import('./project-session-service.js'),
+    import('./project-workspace.js'),
+    import('./composer-service.js'),
+    import('./shared-work.js'),
+    import('./engineering.js'),
+    import('./overview.js'),
+    import('./work-package.js'),
+    store.adoptConfiguration().then(result => {
+      if (result.conflicts)
+        console.warn(`Moesis kept ${result.conflicts} shared configuration entries over this project's differing copies; they are saved under ${resolve(sharedConfiguration, 'conflicts')}.`);
+    }, error => console.error('Moesis could not adopt this project\'s providers into the shared configuration', String(error)))
+  ]);
   const intelligence = projectIntelligence(context);
   const workbenchAccount = accountService(context, query => guide.follow(query));
   const work = projectWork(context, workbenchAccount);
@@ -337,6 +358,8 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
       return JSON.stringify(task ? { ...task, conditions: task.requiredEvidence.map(kind => ({ kind, state: conditionState(task, kind) })) } : { error: 'Task unavailable' }, null, 2);
     },
   }));
+  // This edition owns its commands directly. There is no independent runtime
+  // shell to register them earlier or to forward a pending command.
   function register<Item = TaskItem>(name: string, run: (item?: Item) => Promise<unknown>) {
     context.subscriptions.push(vscode.commands.registerCommand(name, async (item?: Item) => {
       try {
@@ -483,7 +506,6 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
     });
   for (const [previous, current] of Object.entries(legacyCommands))
     context.subscriptions.push(vscode.commands.registerCommand(previous, (...argumentsList: unknown[]) => vscode.commands.executeCommand(current, ...argumentsList)));
-  const { registerSuite } = await import('./suite.js');
   async function fileIdentity(document: vscode.TextDocument) {
     const canonical = document.uri.scheme === 'file' ? await realpath(document.uri.fsPath) : document.uri.toString();
     return hash(document.uri.scheme === 'untitled' ? `${sessionIdentity}:${canonical}` : process.platform === 'win32' && document.uri.scheme === 'file' ? canonical.toLowerCase() : canonical);
@@ -567,10 +589,7 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
       await continueWithAgent(project?.root, project ? `${task.objective}\n\nFile: ${vscode.workspace.asRelativePath(uri, false)}` : task.objective);
     }
   });
-  const { projectSessionService } = await import('./project-session-service.js');
   const projectService = projectSessionService(context, intelligence, work, { directory, read: () => store.read() });
-  const { registerProjectWorkspace } = await import('./project-workspace.js');
-  const { composerService, localOnly } = await import('./composer-service.js');
   const team = teamProfiles(context, workbenchAccount);
   const tools = agentTools(context, projectService, work, async () => await composing?.agents.toolsOffered() ?? false);
   // Skills name the profiles that receive them; the profiles are read only when the Skills page is drawn.
@@ -588,7 +607,6 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
     const { permission } = await composer.selection(chosen.identity);
     return { name: chosen.name, permission, permissionLabel: (await composer.summary(chosen.identity)).permissionLabel };
   };
-  const { sharedWork } = await import('./shared-work.js');
   const shared = sharedWork(context, workbenchAccount, projectService);
   const facts = workIntelligence(context, projectService, work);
   const wiki = projectWiki(context, projectService, work);
@@ -605,7 +623,6 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
       return savedAnswers = savedAnswers?.home === home ? savedAnswers : new SavedAnswerStore(home);
     }
   });
-  const { registerEngineering } = await import('./engineering.js');
   const engineering = registerEngineering(context, {
     account: workbenchAccount, service: projectService, shared, work, openSession: projectWorkspace.openSession, intelligence: facts, maps, wiki,
     agents: { composer, models, own: providers, plans: () => plans, team, tools }, agentsChanged: agentsChanged.event, skills
@@ -618,14 +635,12 @@ export async function registerMoesis(context: vscode.ExtensionContext, connectio
   context.subscriptions.push(team.changed(() => agentsChanged.fire()), composer.agents.changed(() => agentsChanged.fire()));
   // Deterministic analysis starts with the window; saved inputs and Git state refresh the index.
   intelligence.startObserving();
-  const { registerOverview } = await import('./overview.js');
   registerOverview(context, {
     account: workbenchAccount, composer, engineering, voice: composer.voice, work,
-    service: projectService, workspace: projectWorkspace, strategy: composer.summary,
+    service: projectService, workspace: projectWorkspace, strategy: composer.summary, used: projectWorkspace.used,
     openLegacy: id => sourceControlView.has(id) ? sourceControlView.select(id) : suite.openObjective(id),
     changed: changed.event
   });
-  const { registerWorkPackages } = await import('./work-package.js');
   registerWorkPackages(context, { confirmHere, read: () => store.read(), transact, snapshot, fileIdentity });
   const planAgents = async () => (await composer.rows('')).filter(item => item.available && item.id !== localOnly).map(({ id, label }) => ({ id, label }));
   const builder = registerProjectBuilder(context, {

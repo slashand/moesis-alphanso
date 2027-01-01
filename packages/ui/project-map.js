@@ -46,6 +46,13 @@
       choices = { ...next };
     },
     light: () => document.body.classList.contains('vscode-light') || document.body.classList.contains('vscode-high-contrast-light') || Boolean(data) && matchMedia('(prefers-color-scheme: light)').matches,
+    tones() {
+      if (document.body.dataset.colors !== 'editor')
+        return undefined;
+      const style = getComputedStyle(document.body);
+      const [ground, ink, muted] = ['--surface', '--text', '--muted'].map(name => style.getPropertyValue(name).trim());
+      return { ground, ink, muted };
+    },
     moved: passing => path.observe(passing), saved: () => choices,
     post(message) {
       if (message.type === 'atlas')

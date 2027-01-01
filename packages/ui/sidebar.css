@@ -204,6 +204,26 @@ div.free-project .button { justify-self: start; }
 .facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin-top: 2px; padding: 8px 10px; border-top: 1px solid var(--hairline); font-size: .92em; }
 .facts dt { color: var(--muted); }
 .facts dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--strong); }
+.agents-used { padding: 8px 10px; border-top: 1px solid var(--hairline); }
+.agents-used h3 { margin: 0 0 4px; color: var(--muted); font-size: .92em; font-weight: 400; }
+.agents-used .note { padding-inline: 0; padding-bottom: 0; }
+.agent-used summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 1px 8px; margin-inline: -10px; padding: 5px 10px; cursor: pointer; list-style: none; }
+.agent-used summary::-webkit-details-marker { display: none; }
+.agent-used summary:hover { background: var(--hover); }
+.agent-used summary > svg { justify-self: end; align-self: center; color: var(--muted); }
+.agent-used[open] summary > svg { transform: rotate(180deg); }
+.agent-used table { width: 100%; margin: 2px 0 8px; border-collapse: collapse; font-size: .92em; font-variant-numeric: tabular-nums; }
+.agent-used :is(th, td) { padding: 3px 0; border-bottom: 1px solid var(--hairline); font-weight: 400; }
+.agent-used th { color: var(--muted); text-align: start; }
+.agent-used td { color: var(--strong); text-align: end; overflow-wrap: anywhere; }
+.agent-used tbody + tbody tr:first-child > * { padding-top: 10px; }
+.agent-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.agent-name strong { overflow: hidden; color: var(--strong); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.agent-name .chip { flex: none; }
+.agent-used progress { grid-column: 1 / -1; }
+.agent-used progress { width: 100%; height: 3px; margin-top: 2px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--hairline); }
+.agent-used progress::-webkit-progress-bar { background: var(--hairline); }
+.agent-used progress::-webkit-progress-value { background: var(--gold); }
 .engine-actions { display: flex; border-top: 1px solid var(--hairline); }
 .engine-actions button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; color: var(--text); }
 .engine-actions button:hover { color: var(--strong); background: var(--hover); }
@@ -215,6 +235,9 @@ div.free-project .button { justify-self: start; }
 .compose:focus-within { border-color: var(--focus); }
 .compose.disabled { opacity: .6; }
 .compose textarea { display: block; width: 100%; min-height: 44px; padding: 8px 4px 4px 10px; resize: none; border: 0; outline: 0; background: none; color: var(--vscode-input-foreground, var(--text)); line-height: 1.45; }
+@supports (field-sizing: content) {
+  .compose textarea { field-sizing: content; max-height: clamp(72px, 33.333333vh, 220px); }
+}
 .compose textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); }
 .compose textarea.suggested::placeholder { color: var(--muted); opacity: 1; }
 .compose > .mic { margin: 5px 5px 0 0; }

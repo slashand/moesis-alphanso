@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 
 const lockAttempts = 40;
 const busyAttempts = 12;
+/** An owner writes its name in the same moment, so a file without one after this time was left by a process that ended. */
+const unnamedLockMs = 30_000;
 
 /** Identity of this process instance, so a later process with the same number is never mistaken for it. */
 export const processInstance = randomUUID();
@@ -55,7 +57,7 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
 
 /**
  * Runs one operation while holding `<path>.lock`. A lock is removed only when its owner was a process on this computer
- * that has exited; a live owner, or an owner on another computer, is waited for and then reported.
+ * that has exited, or never wrote its name; a live owner, or an owner on another computer, is waited for and then reported.
  */
 export async function withFileLock<Result>(path: string, operation: () => Promise<Result>): Promise<Result> {
   const lock = path + '.lock';
@@ -72,6 +74,10 @@ export async function withFileLock<Result>(path: string, operation: () => Promis
       }).catch(() => undefined);
       if (owner?.host === hostname() && typeof owner.pid === 'number' && !processAlive(owner.pid) && attempt >= 2) {
         // The owner process has exited on this machine; its lock protected a single atomic rename.
+        await rm(lock, { force: true });
+        continue;
+      }
+      if (!owner && await stat(lock).then(({ mtimeMs, size }) => !size && Date.now() - mtimeMs > unnamedLockMs, () => false)) {
         await rm(lock, { force: true });
         continue;
       }

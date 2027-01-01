@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AgentFailure, wire } from './agent-contract.js';
 import type {
-  AgentChoice, AgentConnection, AgentDefinition, AgentEnd, AgentEvent, AgentHandler, AgentMessage, AgentQuestion, AgentReply, AgentRequest, AgentSession, AgentToolState, AgentUsage
+  AgentChoice, AgentConnection, AgentDefinition, AgentEnd, AgentEvent, AgentHandler, AgentMessage, AgentMode, AgentQuestion, AgentReply, AgentRequest, AgentSession, AgentToolState, AgentUsage
 } from './agent-contract.js';
 import { AgentClosed, AgentPeer, AgentRefusal, greet } from './agent-process.js';
 
@@ -65,6 +65,48 @@ function permissionOf(body: Record<string, unknown>): string {
   const policy = body.approvalPolicy === 'never' ? 'never asks' : body.approvalPolicy === 'untrusted' ? 'asks for most commands' : 'asks when it needs more';
   const limits: Readonly<Record<string, string>> = { dangerFullAccess: 'Full access', readOnly: 'Reads only', workspaceWrite: 'Writes in this project' };
   return `${limits[String(record(body.sandbox).type)] ?? 'Its own limits'}, ${policy}`;
+}
+
+/** The rule that the agent itself proposes to keep, and the decision that saves it in the agent's own settings. */
+function lasting(body: Record<string, unknown>): { decision: unknown; note: string } | undefined {
+  const rule = list(body.proposedExecpolicyAmendment);
+  if (rule.length && rule.every((part): part is string => typeof part === 'string')) {
+    const start = rule.map(part => /^[\w@%+=:,./\\-]+$/.test(part) ? part : JSON.stringify(part)).join(' ');
+    // A rule that cannot be read whole is not offered: it would allow more than the developer sees.
+    return start.length > 1000 ? undefined : { decision: { acceptWithExecpolicyAmendment: { execpolicy_amendment: rule } }, note: `Always allow covers every command that starts with “${start}”, in all projects. The agent keeps this rule in its own settings.` };
+  }
+  const address = list(body.proposedNetworkPolicyAmendments).map(record).find(item => item.action === 'allow' && typeof item.host === 'string' && item.host.length <= 253);
+  return address && { decision: { applyNetworkPolicyAmendment: { network_policy_amendment: address } }, note: `Always allow lets the agent reach ${String(address.host)} without asking. The agent keeps this rule in its own settings.` };
+}
+
+/** What one choice sends with the next message. The agent keeps it for the messages after that one. */
+type Permission = AgentMode & { approvalPolicy: unknown; sandboxPolicy: Record<string, unknown>; approvalsReviewer?: unknown };
+
+/**
+ * The permissions to choose from in this conversation: what the agent's own settings say, then the usual steps from reading
+ * to full access. A step that the organization of the developer rules out for this agent is not offered.
+ */
+function permissionsOf(body: Record<string, unknown>, requirements: Record<string, unknown>): Permission[] {
+  const own = record(body.sandbox);
+  if (typeof own.type !== 'string' || body.approvalPolicy === undefined)
+    return [];
+  const policies = Array.isArray(requirements.allowedApprovalPolicies) ? requirements.allowedApprovalPolicies : undefined;
+  const sandboxes = Array.isArray(requirements.allowedSandboxModes) ? requirements.allowedSandboxModes : undefined;
+  // Folders and network access that the agent's settings add to the project stay as they are.
+  const project = own.type === 'workspaceWrite' ? own : { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+  const steps = [
+    { id: 'read', label: 'Read only', detail: 'Reads the project. You approve every change.', approvalPolicy: 'on-request', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: false } },
+    { id: 'ask', label: 'Ask before changes', detail: 'Reads freely. You approve each change and every command that does more than read.', approvalPolicy: 'untrusted', sandbox: 'workspace-write', sandboxPolicy: project },
+    { id: 'write', label: 'Write in this project', detail: 'Changes files and runs commands in this project. You approve what goes beyond it.', approvalPolicy: 'on-request', sandbox: 'workspace-write', sandboxPolicy: project },
+    { id: 'full', label: 'Full access', detail: 'Changes any file on this computer, uses the network and runs any command without asking.', approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' } }
+  ].filter(step => (!policies || policies.includes(step.approvalPolicy)) && (!sandboxes || sandboxes.includes(step.sandbox)) &&
+    !(step.approvalPolicy === body.approvalPolicy && step.sandboxPolicy.type === own.type));
+  // An agent that can let another model answer its questions is told to ask the developer, as each step promises.
+  const reviewer = body.approvalsReviewer === undefined ? undefined : 'user';
+  return [
+    { id: 'own', label: permissionOf(body), detail: 'From the settings of the agent.', approvalPolicy: body.approvalPolicy, sandboxPolicy: own, approvalsReviewer: body.approvalsReviewer },
+    ...steps.map(({ sandbox: _sandbox, ...step }) => ({ ...step, approvalsReviewer: reviewer }))
+  ];
 }
 
 /** The simple fields of a form as questions. A form with anything else cannot be answered here. */
@@ -169,6 +211,10 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
         turn.usage = usageOf(body.tokenUsage);
         handler.event({ type: 'usage', usage: turn.usage });
         return;
+      case 'turn/started':
+        // The answer to a request for more room names no turn, so its identity comes from here.
+        turn.id ??= text(record(body.turn).id, 400);
+        return;
       case 'turn/completed': {
         const ended = record(body.turn);
         if (turn.id && ended.id !== turn.id)
@@ -200,8 +246,12 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         const { host, protocol } = record(body.networkApprovalContext);
-        const reply = await ask({ title: text(body.reason, 1000) ?? (host ? `Reach ${String(protocol ?? 'network')}://${String(host)}` : 'Run a command'), detail: text(body.command) });
-        return { decision: reply?.choice ?? 'cancel' };
+        const always = lasting(body);
+        const reply = await ask({
+          title: text(body.reason, 1000) ?? (host ? `Reach ${String(protocol ?? 'network')}://${String(host)}` : 'Run a command'), detail: text(body.command),
+          ...(always ? { choices: [...decisions.slice(0, 2), { id: 'always', label: 'Always allow', effect: 'allow-always' as const, note: always.note }, ...decisions.slice(2)] } : {})
+        });
+        return { decision: always && reply?.choice === 'always' ? always.decision : reply?.choice ?? 'cancel' };
       }
       case 'item/fileChange/requestApproval': {
         const root = text(body.grantRoot, 4096);
@@ -243,9 +293,12 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
       turn?.end({ outcome: 'unknown', detail: new AgentClosed().message });
   });
   let agent: AgentConnection['agent'];
+  let requirements: Record<string, unknown> = {};
   try {
     const hello = record(await greet(peer, label, { clientInfo: { name: client.name, title: 'Moesis', version: client.version }, capabilities: null }));
     peer.notify('initialized', {});
+    // An older agent does not know the question. Then nothing is ruled out here, and the agent still refuses what it must.
+    requirements = record(record(await peer.call('configRequirements/read', undefined, answerMs).catch(() => undefined)).requirements);
     agent = { name: label, version: /\/(\d[\w.-]*)/.exec(text(hello.userAgent) ?? '')?.[1] };
   } catch (error) {
     peer.dispose();
@@ -280,33 +333,45 @@ export async function connectAppServer(definition: AgentDefinition, cwd: string,
         throw new AgentFailure('failed', 'This thread already owns an active run.');
       const thread: Thread = { handler, streamed: new Set() };
       threads.set(id, thread);
+      const permissions = permissionsOf(body, requirements);
+      let chosen: Permission | undefined;
+      /** Starts work in this thread. Its end arrives as a report, after the answer to the request itself. */
+      const run = (method: string, request: Record<string, unknown>, sent?: () => void): Promise<AgentEnd> => new Promise(resolve => {
+        if (thread.turn || threads.get(id) !== thread)
+          throw new AgentFailure('failed', 'This thread is busy or has changed.');
+        const turn: Turn = { end: resolve, message: '' };
+        thread.turn = turn;
+        thread.streamed = new Set();
+        const answer = peer.call(method, { threadId: id, ...request });
+        sent?.();
+        answer.then(result => {
+          turn.id ??= text(record(record(result).turn).id, 400);
+          if (turn.stopping && turn.id && thread.turn === turn)
+            void peer.call('turn/interrupt', { threadId: id, turnId: turn.id }, answerMs).catch(() => undefined);
+        }, (error: unknown) => {
+          if (thread.turn === turn)
+            thread.turn = undefined;
+          resolve(error instanceof AgentClosed ? { outcome: 'unknown', detail: error.message } : { outcome: 'failed', detail: error instanceof Error ? error.message.slice(0, 1000) : undefined });
+        });
+      });
       return {
-        id, continued, model: text(body.model, 200), modes: [], permission: permissionOf(body),
-        send(message: AgentMessage, sent: () => void): Promise<AgentEnd> {
-          return new Promise(resolve => {
-            if (thread.turn || threads.get(id) !== thread)
-              throw new AgentFailure('failed', 'This thread is busy or has changed.');
-            const turn: Turn = { end: resolve, message: '' };
-            thread.turn = turn;
-            thread.streamed = new Set();
-            const answer = peer.call('turn/start', {
-              threadId: id, clientUserMessageId: randomUUID(),
-              input: [{ type: 'text', text: message.text, text_elements: [] }, ...message.notes.map(note => ({ type: 'text', text: note.text, text_elements: [] })), ...message.references.map(({ name, path }) => ({ type: 'mention', name, path }))]
-            });
-            sent();
-            answer.then(result => {
-              turn.id = text(record(record(result).turn).id, 400);
-              if (turn.stopping && turn.id && thread.turn === turn)
-                void peer.call('turn/interrupt', { threadId: id, turnId: turn.id }, answerMs).catch(() => undefined);
-            }, (error: unknown) => {
-              if (thread.turn === turn)
-                thread.turn = undefined;
-              resolve(error instanceof AgentClosed ? { outcome: 'unknown', detail: error.message } : { outcome: 'failed', detail: error instanceof Error ? error.message.slice(0, 1000) : undefined });
-            });
-          });
+        id, continued, model: text(body.model, 200), permission: permissionOf(body),
+        modes: permissions.map(item => ({ id: item.id, label: item.label, detail: item.detail })),
+        get mode() {
+          return chosen?.id ?? permissions[0]?.id;
         },
-        async setMode() {
-          throw new AgentFailure('incompatible', `${label} keeps its permissions in its own settings.`);
+        send: (message: AgentMessage, sent: () => void) => run('turn/start', {
+          clientUserMessageId: randomUUID(),
+          ...(chosen ? { approvalPolicy: chosen.approvalPolicy, sandboxPolicy: chosen.sandboxPolicy, ...(chosen.approvalsReviewer === undefined ? {} : { approvalsReviewer: chosen.approvalsReviewer }) } : {}),
+          input: [{ type: 'text', text: message.text, text_elements: [] }, ...message.notes.map(note => ({ type: 'text', text: note.text, text_elements: [] })), ...message.references.map(({ name, path }) => ({ type: 'mention', name, path }))]
+        }, sent),
+        compact: () => run('thread/compact/start', {}),
+        /** The agent takes it with the next message. Work that runs now keeps what it started with. */
+        async setMode(mode) {
+          const wanted = permissions.find(item => item.id === mode);
+          if (!wanted)
+            throw new AgentFailure('incompatible', `${label} does not offer this permission.`);
+          chosen = wanted;
         },
         async stop() {
           if (!thread.turn || thread.turn.stopping)

@@ -1,4 +1,4 @@
-/* Moesis project workspace. Dark glass by default; follows VS Code light, dark and high-contrast themes. */
+/* Moesis project workspace. It takes the colours of the VS Code theme. Moesis's own blue is a choice, and what a saved map has. */
 :root {
   color-scheme: dark;
   --surface: #0b1220;
@@ -34,6 +34,10 @@
   --option-hover: rgba(96, 165, 250, .12);
   --ground-glow: rgba(34, 211, 238, .09);
   --loading: #38d6e8;
+  --fill: #2563eb;
+  --fill-hover: #1d4ed8;
+  --fill-text: #fff;
+  --latest: #e879f9;
   /* Every text field: a quiet border at rest and the editor's own focus colour, at the same 1px, when focused. */
   --field-border: var(--vscode-input-border, var(--glass-border));
   --field-focus: var(--vscode-focusBorder, var(--accent-strong));
@@ -74,6 +78,35 @@ body.vscode-light, body.vscode-high-contrast-light {
   --option-hover: rgba(37, 99, 235, .09);
   --ground-glow: rgba(14, 116, 144, .08);
   --loading: #0b7f93;
+}
+/* The theme of VS Code. Only the colours that carry a meaning, such as passed or failed, stay with Moesis. */
+body[data-colors="editor"] {
+  --surface: var(--vscode-editor-background, #1f1f1f);
+  --text: var(--vscode-foreground, #cccccc);
+  --muted: var(--vscode-descriptionForeground, #9d9d9d);
+  --ground: var(--surface);
+  --surface-2: color-mix(in srgb, var(--text) 4%, var(--surface));
+  --glass: color-mix(in srgb, var(--text) 5%, transparent);
+  --glass-border: var(--vscode-contrastBorder, color-mix(in srgb, var(--text) 18%, transparent));
+  --field-border: var(--vscode-input-border, var(--glass-border));
+  --accent: var(--vscode-button-background, #0078d4);
+  --accent-strong: var(--vscode-textLink-foreground, #4daafc);
+  --field-focus: var(--vscode-focusBorder, var(--accent-strong));
+  --dep: color-mix(in srgb, var(--accent-strong) 45%, transparent);
+  --dep-strong: var(--accent-strong);
+  --grid: color-mix(in srgb, var(--text) 5%, transparent);
+  --ground-glow: transparent;
+  --plate-face: color-mix(in srgb, var(--text) 9%, var(--surface));
+  --plate-left: color-mix(in srgb, var(--text) 3%, var(--surface));
+  --plate-right: color-mix(in srgb, var(--text) 5%, var(--surface));
+  --pill: color-mix(in srgb, var(--surface) 92%, transparent);
+  --popover: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--surface)));
+  --option-hover: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--text) 9%, transparent));
+  --loading: var(--vscode-progressBar-background, var(--accent-strong));
+  --fill: var(--vscode-button-background, #0078d4);
+  --fill-hover: var(--vscode-button-hoverBackground, #026ec1);
+  --fill-text: var(--vscode-button-foreground, #fff);
+  --latest: var(--accent-strong);
 }
 body.vscode-high-contrast, body.vscode-high-contrast-light {
   --glass: var(--vscode-editor-background);
@@ -330,6 +363,49 @@ code { font-family: var(--vscode-editor-font-family, ui-monospace, monospace); f
 .answer-tools > div { display: flex; gap: 2px; margin: 4px 0 0 -5px; }
 .handoff-line { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0 0; font-size: .92em; }
 
+/* Another agent or model goes on from here. */
+.switch-mark { display: grid; gap: 4px; padding: 2px 0 16px 24px; color: var(--muted); font-size: .92em; overflow-wrap: anywhere; }
+#messages:has(> .welcome) + #live > .switch-mark { max-width: 62rem; padding: 18px 0 0; }
+/* Only a list with questions has a line. For an empty one it ran down the whole page. */
+#question-history:empty::before { display: none; }
+.switch-line { display: flex; align-items: center; gap: 10px; color: var(--accent-strong); }
+.switch-line strong { flex: 0 1 auto; min-width: 0; text-align: center; }
+.switch-wave { flex: 1 1 0; min-width: 24px; width: 0; }
+.switch-mark > span { text-align: center; }
+.switch-mark strong { color: var(--text); font-weight: 600; }
+/* Who holds the context, and how full it is. */
+#context-meter:not(:empty) { padding: 6px 18px; border-top: 1px solid var(--glass-border); background: var(--surface); }
+.meter-line { position: relative; display: flex; align-items: flex-start; gap: 8px; }
+.meter-line .context-meter { flex: 1; min-width: 0; }
+.make-room { display: inline-flex; flex: none; align-items: center; gap: 5px; }
+.make-room svg { fill: none; stroke: currentColor; stroke-width: 1.2; }
+.context-meter .link:disabled, .make-room:disabled { opacity: .55; cursor: default; text-decoration: none; }
+.address { overflow-wrap: anywhere; }
+.context-meter { color: var(--muted); font-size: .88em; }
+.context-meter summary { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; cursor: pointer; list-style: none; }
+.context-meter summary::-webkit-details-marker { display: none; }
+.context-meter summary:focus-visible { outline: 1px solid var(--accent-strong); outline-offset: 2px; }
+.context-meter strong { color: var(--text); font-weight: 600; }
+.context-meter summary .sign-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.context-meter[open] > summary .sign-icon { transform: rotate(180deg); }
+.context-meter summary:hover { color: var(--text); }
+.meter-more { display: grid; gap: 6px; max-height: 40vh; margin-top: 8px; overflow: auto; }
+.meter-more p { margin: 0; line-height: 1.45; }
+.usage-agent { border: 1px solid var(--glass-border); border-radius: 3px; background: var(--glass); }
+.usage-agent > summary { padding: 6px 10px; }
+.usage-agent > summary:hover { background: var(--option-hover); }
+.usage-next { color: var(--accent-strong); }
+.usage-sum { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.usage-table { overflow-x: auto; border-top: 1px solid var(--glass-border); }
+.usage-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.usage-table :is(th, td) { padding: 5px 10px; font-weight: 400; text-align: end; white-space: nowrap; }
+.usage-table :is(th, td):first-child { text-align: start; }
+.usage-table tbody :is(th, td) { border-top: 1px solid var(--glass-border); color: var(--text); }
+.meter-bar { flex: none; width: 84px; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--glass-border); }
+.meter-bar::-webkit-progress-bar { background: var(--glass-border); }
+.meter-bar::-webkit-progress-value { background: var(--accent-strong); }
+.context-meter[data-full] .meter-bar::-webkit-progress-value { background: var(--pending); }
+
 /* Conversation. One line connects the message, the work on it and what came of it. Each uses the full width. */
 :is(.asked, .run, .told) { position: relative; padding: 0 0 18px 24px; overflow-wrap: anywhere; }
 :is(.asked, .run, .told)::before { content: ''; position: absolute; z-index: 1; top: 5px; left: 3px; box-sizing: border-box; width: 10px; height: 10px; border: 2px solid var(--dep-strong); border-radius: 50%; background: var(--surface); }
@@ -377,10 +453,37 @@ code { font-family: var(--vscode-editor-font-family, ui-monospace, monospace); f
 .now-clocks > span { white-space: nowrap; }
 .now time { flex: none; font-variant-numeric: tabular-nums; }
 .now .secondary { flex: none; margin-inline-start: auto; }
+/* Ending work is the one red control on the page. The flat red keeps its contrast with white in every theme. */
+button.stop-run, .activity button.stop-run { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--vscode-contrastBorder, transparent); border-radius: 3px; background: #a83a3a; color: #fff; }
+.activity .run-who button.stop-run { padding: 1px 7px; }
+button.stop-run:hover:not(:disabled) { background: #963131; }
+.request .choice-note { flex: 1 0 100%; order: 1; margin: 2px 0 0; }
+.stop-run svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
 .now-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--loading); animation: at-work 1.4s ease-in-out infinite; }
 .live[data-state="asking"] .now-mark { background: var(--pending); animation: none; }
 .welcome { display: grid; gap: 10px; max-width: 62rem; }
 .welcome h3 { margin-top: 8px; font-size: 1em; }
+/* Who does the work. It lights up once when somebody else is chosen, so the change in the sentence is seen. */
+.answers-next { padding: 1px 7px; border-radius: 3px; background: color-mix(in srgb, var(--accent-strong) 20%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 45%, transparent); color: var(--text); font-weight: 600; animation: answers-next .9s ease-out; }
+@keyframes answers-next { from { background: color-mix(in srgb, var(--accent-strong) 65%, transparent); } }
+/* One line for each objective: open it in full, its words, and its date in one column on the right. */
+.objectives { display: grid; gap: 1px; }
+.objectives li { display: grid; grid-template-columns: 22px minmax(0, 1fr) max-content max-content; align-items: start; gap: 0 10px; padding: 3px 6px 3px 0; border-radius: 3px; }
+.objectives li:hover { background: var(--option-hover); }
+.objectives .words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.objectives .full .words { white-space: pre-wrap; overflow-wrap: anywhere; }
+.objectives .open { padding: 0 8px; font-size: .92em; }
+.objectives .date { min-width: 10.5em; color: var(--muted); text-align: end; font-variant-numeric: tabular-nums; }
+.objectives .unfold { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 1.45em; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); }
+.objectives .unfold:hover { color: var(--text); }
+.objectives .unfold .sign-icon { transform: rotate(-90deg); transition: transform .12s; }
+.objectives .full .unfold .sign-icon { transform: none; }
+.objectives .unfold[hidden] { display: none; }
+.objectives .unfold[hidden] + .words { grid-column: 2; }
+.go-home { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px -4px; padding: 1px 6px 1px 2px; border: 0; border-radius: 3px; background: none; color: var(--muted); font-size: .92em; }
+.go-home[hidden] { display: none; }
+.go-home:hover { background: var(--option-hover); color: var(--text); }
+.go-home .sign-icon { transform: rotate(90deg); }
 .plain { display: grid; gap: 3px; }
 .plain li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; }
 
@@ -488,8 +591,8 @@ body.vscode-high-contrast .excerpt, body.vscode-high-contrast-light .excerpt { c
 .approval dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; }
 .approval dt { color: var(--muted); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
-.primary { padding: 6px 12px; border-radius: 3px; border: 1px solid transparent; color: #fff; background: #2563eb; }
-.primary:hover { background: #1d4ed8; }
+.primary { padding: 6px 12px; border-radius: 3px; border: 1px solid transparent; color: var(--fill-text); background: var(--fill); }
+.primary:hover { background: var(--fill-hover); }
 .primary:disabled, .secondary:disabled { opacity: .55; cursor: default; }
 .secondary { padding: 5px 10px; border-radius: 3px; border: 1px solid var(--glass-border); background: var(--glass); }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; font-size: .92em; }
@@ -524,7 +627,7 @@ body.vscode-high-contrast .excerpt, body.vscode-high-contrast-light .excerpt { c
 .meter[hidden] { display: none; }
 .meter i { width: 4px; border-radius: 3px; background: var(--accent-strong); height: calc(5px + var(--level) * .2px); max-height: 24px; }
 .meter i:nth-child(2) { height: calc(7px + var(--level) * .3px); }
-.icon.mic.listening { background: #2563eb; border-color: #2563eb; color: #fff; }
+.icon.mic.listening { background: var(--fill); border-color: var(--fill); color: var(--fill-text); }
 .voice-hint { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
 .voice-hint.warn { color: var(--pending); font-style: normal; }
 .voice-hint[hidden] { display: none; }
@@ -767,8 +870,9 @@ body:not(.map-only) .compact-stage > :is(.divider, .map) { display: none; }
 .turn-divider:empty { margin-block: 12px 2px; gap: 0; }
 :is(.run,.turn-update,.answer-body,.prose,.turn-update > details,.code-block,.step-more) { min-width: 0; max-inline-size: 100%; }
 .latest-anchor { position:sticky; top:calc(100% - 96px); height:0; z-index:4; text-align:center; pointer-events:none; }
-#jump-latest { background:var(--surface); pointer-events:auto; padding:4px 12px; border-radius:999px; border-color:#e879f9; box-shadow:0 0 0 1px rgba(232,121,249,.5), 0 0 16px 3px rgba(217,70,239,.5), 0 6px 14px rgba(0,0,0,.45); }
-#jump-latest:is(:hover, :focus-visible) { box-shadow:0 0 0 2px rgba(232,121,249,.8), 0 0 20px 5px rgba(217,70,239,.65), 0 6px 14px rgba(0,0,0,.45); }
+#jump-latest { background:var(--surface); pointer-events:auto; padding:4px 12px; border-radius:999px; border-color:var(--latest); box-shadow:0 0 0 1px color-mix(in srgb, var(--latest) 50%, transparent), 0 0 16px 3px color-mix(in srgb, var(--latest) 45%, transparent), 0 6px 14px rgba(0,0,0,.45); }
+#jump-latest:is(:hover, :focus-visible) { box-shadow:0 0 0 2px color-mix(in srgb, var(--latest) 80%, transparent), 0 0 20px 5px color-mix(in srgb, var(--latest) 60%, transparent), 0 6px 14px rgba(0,0,0,.45); }
+body[data-colors="editor"] #jump-latest { box-shadow:0 4px 12px rgba(0,0,0,.3); }
 #request [hidden] { display: none; }
 .request:has(.question-fields) { overflow: hidden; max-height: 52vh; grid-template-columns: minmax(0,1fr); }
 .request .actions { flex-wrap: wrap; position: sticky; bottom: 0; gap: 5px; }

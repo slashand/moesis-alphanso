@@ -125,6 +125,8 @@ export type AgentUsage = {
 export type AgentChoice = {
   id: string;
   label: string;
+  /** What a lasting permission would cover, in one sentence. */
+  note?: string;
   effect: 'allow' | 'allow-always' | 'deny' | 'other'
 };
 
@@ -218,6 +220,14 @@ export type AgentEnd = {
   usage?: AgentUsage
 };
 
+/** A context window that the agent itself offers for the same conversation, in its own words. */
+export type AgentWindow = {
+  id: string;
+  label: string;
+  detail?: string;
+  tokens: number
+};
+
 export type AgentSessionOptions = {
   cwd: string;
   /** The agent's own identity of a conversation that goes on. */
@@ -238,6 +248,10 @@ export type AgentSession = {
   readonly permission?: string;
   readonly modes: readonly AgentMode[];
   readonly mode?: string;
+  /** Windows whose size the agent states itself. Absent when it names none, which says nothing about its largest one. */
+  readonly windows?: readonly AgentWindow[];
+  /** The window that was chosen here for this conversation. */
+  readonly window?: string;
   /** True when a picture can go inside a message of this session. Otherwise the host saves it as a file for the agent. */
   readonly pictures?: boolean;
   /** Known project tool availability, when the adapter can verify registration. */
@@ -249,6 +263,12 @@ export type AgentSession = {
   /** Sends one message once. `sent` is called when it has left for the agent. */
   send(message: AgentMessage, sent: () => void): Promise<AgentEnd>;
   setMode(id: string): Promise<void>;
+  setWindow?(id: string): Promise<void>;
+  /**
+   * The agent shortens its memory of this same conversation, so more fits into it. Absent when it offers no such request.
+   * The usage at the end holds the new size of the context only when the agent stated it.
+   */
+  compact?(): Promise<AgentEnd>;
   stop(): Promise<void>
 };
 

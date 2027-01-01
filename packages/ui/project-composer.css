@@ -1,6 +1,8 @@
 /* The menus and the attached file of both project inputs. Colours come from the page, so each keeps its own ground. */
 .composer-menu {
   position: fixed;
+  /* Keep search focus and inventory changes local to this clipped, fixed popup. */
+  contain: layout style paint;
   z-index: 60;
   box-sizing: border-box;
   display: flex;
@@ -26,6 +28,11 @@
 .composer-group + .composer-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--field-border); }
 .composer-heading { padding: 3px 8px; color: var(--muted); font-size: .85em; }
 .composer-words { display: grid; flex: 1 1 auto; min-width: 0; }
+/* Use the editor's already measured font for both pickers. Secondary text
+   keeps its muted colour without resolving extra font sizes during focus. */
+.composer-menu:is(.profile, .permission) :is(.composer-heading, .composer-detail, .composer-status) { font-size: inherit; }
+.composer-menu:is(.profile, .permission) .composer-words { display: block; flex: 1 1 0; }
+.composer-menu:is(.profile, .permission) .composer-words > span { display: block; overflow-wrap: anywhere; }
 .composer-menu.file .composer-words { display: flex; align-items: baseline; gap: 8px; }
 .composer-menu.file .composer-words > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-menu.file .composer-name { flex: 0 1 auto; max-width: 70%; }

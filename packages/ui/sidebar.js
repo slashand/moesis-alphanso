@@ -20,6 +20,27 @@
 
   const post = message => vscode.postMessage(message);
   const persist = () => vscode.setState(saved);
+  // Hash after typing settles. A late hash cannot replace the fingerprint of a newer draft.
+  let draftTimer, draftRevision = 0, lastActivity = -Infinity;
+  function checkpoint(project, session, text) {
+    clearTimeout(draftTimer);
+    const revision = ++draftRevision;
+    if (!project || !globalThis.crypto?.subtle) return;
+    // A continuous edit can postpone the debounced checkpoint indefinitely.
+    if (performance.now() - lastActivity >= 1000) {
+      lastActivity = performance.now();
+      post({ type: 'draftActivity', project, session });
+    }
+    draftTimer = setTimeout(async () => {
+      try {
+        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        if (revision === draftRevision && model?.project?.identity === project &&
+            (session === undefined || model.session?.id === session))
+          post({ type: 'draftCheckpoint', project, session,
+            ref: Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('') });
+      } catch { /* VS Code still owns the saved draft. */ }
+    }, 500);
+  }
   const number = value => Number(value).toLocaleString('en-US');
   const plural = (value, word) => `${number(value)} ${word}${value === 1 ? '' : 's'}`;
 
@@ -108,6 +129,11 @@
   const mic = h('button', { type: 'button', id: 'mic', class: 'mic', 'aria-label': 'Voice input', 'aria-pressed': 'false', onclick: () => dictate() }, icon('mic', 15));
   const filter = h('input', { id: 'filter', type: 'search', class: 'filter', 'aria-label': 'Filter objectives', placeholder: 'Filter objectives', autocomplete: 'off', spellcheck: 'false' });
   draft.value = saved.draft || '';
+    if (typeof measureUsable === 'function' && draft && !draft.dataset.measured) {
+      draft.dataset.measured = 'true';
+      measureUsable(event => performance.mark(event.view, { detail: event }), 'composer.sidebar', 'first',
+        () => draft.isConnected, () => !draft.disabled && !draft.readOnly && draft.getClientRects().length > 0);
+    }
   filter.value = saved.filter || '';
 
   const attached = h('div', { id: 'attached-file', class: 'composer-attached', hidden: true });
@@ -158,6 +184,7 @@
   function keepDraft() {
     saved.draft = draft.value;
     persist();
+    checkpoint(model?.project?.identity, undefined, draft.value);
     grow();
   }
 
@@ -190,6 +217,7 @@
 
   // The draft starts two lines tall with the microphone beside it and the tools below it. It grows upward from the
   // bottom edge, to at most a third of the view, then scrolls inside itself.
+  const nativeSizing = globalThis.CSS?.supports?.('field-sizing', 'content');
   function grow() {
     const item = suggestion();
     draft.placeholder = item?.text ?? ordinaryHint;
@@ -200,11 +228,14 @@
       followUp.title = 'Insert suggestion: ' + item.text;
       followUp.setAttribute('aria-label', followUp.title);
     }
-    const scroll = draft.scrollTop;
-    draft.style.height = 'auto';
-    const limit = Math.max(72, Math.min(220, Math.round(window.innerHeight / 3)));
-    draft.style.height = `${Math.min(limit, Math.max(44, draft.scrollHeight))}px`;
-    draft.scrollTop = scroll;
+    // Avoid forcing layout twice on every keystroke and inventory refresh.
+    if (!nativeSizing) {
+      const scroll = draft.scrollTop;
+      draft.style.height = 'auto';
+      const limit = Math.max(72, Math.min(220, Math.round(window.innerHeight / 3)));
+      draft.style.height = `${Math.min(limit, Math.max(44, draft.scrollHeight))}px`;
+      draft.scrollTop = scroll;
+    }
     send.setAttribute('aria-busy', String(ask.busy && !ask.staging));
     send.setAttribute('aria-label', model?.staging ? 'Stage follow-up locally' : 'Send message');
     send.title = model?.staging ? 'Stage a separate follow-up locally (Enter)' : 'Send message (Enter)';
@@ -639,6 +670,7 @@
     hint.classList.toggle('warn', voiceHint ? voiceWarn : ask.warning);
   }
 
+  let mountedComposer;
   function composer() {
     draft.disabled = !model.trusted;
     drawMic();
@@ -663,10 +695,23 @@
             mic.focus();
           }
         })));
-    return h('div', { class: 'compose-block' }, offer,
+    // Reparenting the focused textarea interrupts composition even when the
+    // same element is refocused afterwards. Update the surrounding UI in place.
+    const previous = mountedComposer;
+    if (previous?.block.parentNode === app && previous.project === model.project.identity &&
+        previous.trusted === model.trusted) {
+      previous.block.querySelector('.voice-offer')?.remove();
+      if (offer)
+        previous.block.prepend(offer);
+      previous.block.querySelector('#draft-hint').replaceWith(hint);
+      return previous.block;
+    }
+    const block = h('div', { class: 'compose-block' }, offer,
       h('div', { class: `compose${draft.disabled ? ' disabled' : ''}` }, h('div', { id: 'verification-questions', hidden: true, 'aria-label': 'Local questions' }), issues, attached, files, draft, mic, followUp,
         h('div', { class: 'compose-actions' }, contextButton, commandsButton, profileButton, permissionButton, send)),
       hint);
+    mountedComposer = { block, project: model.project.identity, trusted: model.trusted };
+    return block;
   }
 
   const statusLabel = { running: 'A check is running', failed: 'The last run of a check failed', passed: 'The last run of every check passed', open: 'No check results yet' };
@@ -838,7 +883,6 @@
     if (model.engine) {
       rows.push(h('dt', { text: 'Selected profile' }), h('dd', { text: model.engine.profile, title: `${model.engine.profile}\nEach objective keeps its own agent.` }));
       rows.push(h('dt', { text: 'Permissions' }), h('dd', { text: model.engine.permission, title: model.engine.permission }));
-      rows.push(h('dt', { text: 'Agents on this computer' }), h('dd', { text: model.engine.agents ? number(model.engine.agents) : 'None found' }));
     }
     if (model.managed.state !== 'unavailable')
       rows.push(h('dt', { text: 'Managed review' }), h('dd', { text: 'Check in objective', title: model.managed.message || '' }));
@@ -849,7 +893,40 @@
       index.state !== 'untrusted' && h('dl', { class: 'stats' }, stat('Files', facts && facts.files), stat('Text read', facts && facts.sources), stat('Relationships', facts && facts.relationships)),
       notes,
       h('dl', { class: 'facts' }, rows),
+      model.engine && agentsUsed(model.engine),
       h('div', { class: 'engine-actions' }, h('button', { type: 'button', id: 'engine-agents', onclick: () => post({ type: 'palette', id: 'agents', project: model.project.identity }) }, icon('user', 14), 'Agents and providers'), h('button', { type: 'button', id: 'engine-open-map', onclick: () => post({ type: 'openProject' }) }, icon('map', 14), 'Open project map')));
+  }
+
+  const tokensShort = value => value >= 1e6 ? `${(value / 1e6).toFixed(value < 1e7 ? 1 : 0)}M` : value >= 1000 ? `${Math.round(value / 1000)}k` : number(value);
+
+  /** The agents whose figures the developer opened. A new state draws the list again and keeps them open. */
+  const openAgents = new Set();
+  const reported = item => item.inputTokens === undefined && item.outputTokens === undefined ? undefined : (item.inputTokens ?? 0) + (item.outputTokens ?? 0);
+
+  /** The figures of one model as rows, so they fit the narrowest sidebar. */
+  function agentTable(item) {
+    const row = (name, value, words = number) => h('tr', {}, h('th', { scope: 'row', text: name }), h('td', { text: value === undefined ? 'unknown' : words(value) }));
+    return h('table', {}, item.models.map(each => h('tbody', {},
+      h('tr', {}, h('th', { scope: 'row', text: 'Model' }), h('td', { text: String(each.model ?? '').replace(/^\s*\[[^\]]*\]\s*/, '') || 'unknown' })),
+      row('Messages', each.messages), row('Tokens read', each.inputTokens), row('From cache', each.cachedTokens), row('Tokens written', each.outputTokens),
+      row('Cost', each.costUsd, value => `$${value.toFixed(4)}`))));
+  }
+
+  /** Who worked in this project, the latest first. The bar compares tokens, and only where every figure was reported. */
+  function agentsUsed({ agentId, agents, used = [] }) {
+    const most = Math.max(...used.map(item => reported(item) ?? 0), 0);
+    return h('div', { class: 'agents-used' },
+      h('h3', { text: 'Agents in this project' }),
+      used.length ? used.map(item => {
+        const tokens = reported(item);
+        const figures = [plural(item.messages, 'message'), tokens === undefined ? 'usage not reported' : `${tokensShort(tokens)} tokens`, item.costUsd !== undefined && `$${item.costUsd.toFixed(2)}`].filter(Boolean).join(' · ');
+        return h('details', { class: 'agent-used', open: openAgents.has(item.id), ontoggle: event => openAgents[event.target.open ? 'add' : 'delete'](item.id) },
+          h('summary', { id: `agent-used-${item.id}`, title: `Last used ${exact(item.lastUtc)}\nShow the figures of ${item.label}` },
+            h('span', { class: 'agent-name' }, h('strong', { text: item.label }), item.id === agentId && h('span', { class: 'chip ok', text: 'Answers next' })), when(item.lastUtc, 'row-time'),
+            h('span', { class: 'row-meta', text: figures }), icon('chevron', 12), tokens !== undefined && most > 0 && h('progress', { max: String(most), value: String(tokens), 'aria-label': `Tokens of ${item.label} beside the others` })),
+          agentTable(item));
+      }) : h('p', { class: 'note', text: 'Nobody worked here yet. Your first message starts this list.' }),
+      h('p', { class: 'note', text: agents ? `${plural(agents, 'agent')} and your own profiles can answer here.` : 'No coding agent was found on this computer.' }));
   }
 
   // ---------- Tabs ----------
@@ -920,7 +997,16 @@
     const parts = [loadingLine(), header(), banner()];
     if (model)
       parts.push(model.project ? [projectSwitcher(), signingIn(), workNotice(), tabs(), panel(), composer()] : [signingIn(), emptyWindow()]);
-    app.replaceChildren(...parts.flat().filter(Boolean));
+    const children = parts.flat().filter(Boolean);
+    const block = mountedComposer?.block;
+    if (block && block.parentNode === app && children.at(-1) === block) {
+      for (const child of [...app.children])
+        if (child !== block) child.remove();
+      block.before(...children.slice(0, -1));
+    } else {
+      app.replaceChildren(...children);
+      if (!model?.project) mountedComposer = undefined;
+    }
     grow();
     if (focused && document.activeElement?.id !== focused)
       document.getElementById(focused)?.focus({ preventScroll: true });

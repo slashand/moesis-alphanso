@@ -15,5 +15,6 @@ export function engineeringShell(webview: vscode.Webview, extension: vscode.Uri)
   <script nonce="${nonce}" src="${media('engineering-providers.js')}"></script>
   <script nonce="${nonce}" src="${media('engineering-skills.js')}"></script>
   <script nonce="${nonce}" src="${media('engineering-wiki.js')}"></script>
+  <script nonce="${nonce}" src="${media('engineering-push.js')}"></script>
   <script nonce="${nonce}" src="${media('engineering.js')}"></script></body></html>`;
 }

@@ -145,6 +145,7 @@ export function projectIntelligence(context: vscode.ExtensionContext) {
   }
 
   async function scan(root: string, entry: CachedProject, reuse: boolean): Promise<Project> {
+    startObserving();
     const began = Date.now();
     entry.dirty = false;
     entry.wanted = false;
@@ -251,8 +252,11 @@ export function projectIntelligence(context: vscode.ExtensionContext) {
     return { state: busy ? 'updating' : 'current', project: entry.latest, completedUtc: new Date(entry.completedAt).toISOString(), milliseconds: entry.milliseconds };
   }
 
+  let observing = false;
   function startObserving() {
+    if (observing) return;
     const watcher = vscode.workspace.createFileSystemWatcher('**/*');
+    observing = true;
     const onFile = (uri: vscode.Uri) => {
       const folder = vscode.workspace.getWorkspaceFolder(uri);
       if (folder && uri.scheme === 'file') {

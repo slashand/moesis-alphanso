@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AgentFailure, wire } from './agent-contract.js';
 import type {
-  AgentChoice, AgentConnection, AgentDefinition, AgentEnd, AgentEvent, AgentHandler, AgentMessage, AgentMode, AgentReply, AgentSession, AgentToolKind, AgentUsage
+  AgentChoice, AgentConnection, AgentDefinition, AgentEnd, AgentEvent, AgentHandler, AgentMessage, AgentMode, AgentReply, AgentSession, AgentToolKind, AgentUsage, AgentWindow
 } from './agent-contract.js';
 import { AgentClosed, AgentProcess, findCommand } from './agent-process.js';
 
@@ -29,19 +29,39 @@ function titleOf(name: string, input: Record<string, unknown>): string {
   return [name, target].filter(Boolean).join(': ');
 }
 
-function usageOf(message: Record<string, unknown>): AgentUsage {
-  const usage = record(message.usage);
-  return {
-    inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens), cachedTokens: count(usage.cache_read_input_tokens), costUsd: count(message.total_cost_usd)
-  };
+/** Everything that was read. This stream counts what came from the cache, and what was put there, beside the new input. */
+function readTokens(usage: Record<string, unknown>): number | undefined {
+  const fresh = count(usage.input_tokens);
+  return fresh === undefined ? undefined : fresh + (count(usage.cache_read_input_tokens) ?? 0) + (count(usage.cache_creation_input_tokens) ?? 0);
+}
+
+/** The window of the model that answered last. Helpers of the agent may use other models with other windows. */
+function windowOf(message: Record<string, unknown>, model: string | undefined): number | undefined {
+  const models = Object.entries(record(message.modelUsage));
+  const [, own] = models.find(([name]) => name === model) ?? models.find(([name]) => model !== undefined && name.startsWith(`${model}[`)) ?? (models.length === 1 ? models[0] : []);
+  return count(record(own).contextWindow) || undefined;
+}
+
+/** Only a size that the agent states in the name or in the words of a choice. No size is guessed from a model's name. */
+function statedWindow(id: string, detail: string): number | undefined {
+  const [, amount, unit] = /\[(\d{1,4})([km])\]$/i.exec(id) ?? /\b(\d{1,4})\s?([km])(?:\s+tokens?)?(?:\s+of)?\s+context\b/i.exec(detail) ?? [];
+  return amount ? Number(amount) * (unit.toLowerCase() === 'm' ? 1_000_000 : 1000) : undefined;
 }
 
 type Turn = {
+  /** What the last request of the agent itself read and wrote. Together that is what its context holds now. */
+  context?: {
+    model?: string;
+    read: number;
+    written: number
+  };
   end(end: AgentEnd): void;
   /** Text already arrived in pieces for the message that is being written. */
   pieces: boolean;
   spoke: boolean;
-  stopping: boolean
+  stopping: boolean;
+  /** The agent reported that it shortened the conversation. */
+  compacted?: boolean
 };
 
 /** Runs one conversation of an agent that reads and writes a stream of JSON messages. */
@@ -91,7 +111,7 @@ class StreamConversation {
   private receive(message: Record<string, unknown>): void {
     switch (message.type) {
       case 'assistant':
-        this.said(record(message.message));
+        this.said(record(message.message), message.parent_tool_use_id);
         return;
       case 'control_request': {
         const id = String(message.request_id);
@@ -123,7 +143,11 @@ class StreamConversation {
         } else if (message.subtype === 'status')
           this.changeMode(text(message.permissionMode, 60));
         else if (message.subtype === 'compact_boundary')
+{
+          if (this.turn)
+            this.turn.compacted = true;
           this.emit({ type: 'notice', contextLost: true, text: 'The agent shortened its memory of this conversation.' });
+        }
         return;
       case 'user':
         for (const item of list(record(message.message).content).map(record).filter(item => item.type === 'tool_result'))
@@ -150,7 +174,11 @@ class StreamConversation {
     if (!turn)
       return;
     this.turn = undefined;
-    const usage = usageOf(message);
+    const total = record(message.usage);
+    const usage: AgentUsage = {
+      inputTokens: readTokens(total), outputTokens: count(total.output_tokens), cachedTokens: count(total.cache_read_input_tokens), costUsd: count(message.total_cost_usd),
+      contextTokens: turn.context && turn.context.read + turn.context.written, contextLimit: windowOf(message, turn.context?.model ?? this.model)
+    };
     const detail = text(message.result, 1000) ?? text(list(message.errors)[0], 1000);
     const failed = message.is_error === true || message.subtype !== 'success';
     turn.end(!failed ? { outcome: 'completed', usage } : turn.stopping && message.subtype === 'interrupted' ? { outcome: 'stopped', usage }
@@ -159,8 +187,20 @@ class StreamConversation {
           : { outcome: 'failed', detail, usage });
   }
 
-  private said(message: Record<string, unknown>): void {
+  /** A helper of the agent has a context of its own, so its requests say nothing about this conversation. */
+  private filled(parent: unknown, read: number | undefined, written: number | undefined, model?: string): void {
     const { turn } = this;
+    if (!turn || typeof parent === 'string' || read === undefined && !turn.context)
+      return;
+    turn.context = { model: model ?? turn.context?.model, read: read || turn.context?.read || 0, written: written ?? turn.context?.written ?? 0 };
+    if (turn.context.read)
+      this.emit({ type: 'usage', usage: { contextTokens: turn.context.read + turn.context.written } });
+  }
+
+  private said(message: Record<string, unknown>, parent: unknown): void {
+    const { turn } = this;
+    const usage = record(message.usage);
+    this.filled(parent, readTokens(usage), count(usage.output_tokens), text(message.model, 200));
     for (const item of list(message.content).map(record)) {
       if (item.type === 'text' && typeof item.text === 'string' && turn && !turn.pieces)
         this.write(item.text);
@@ -184,6 +224,8 @@ class StreamConversation {
 
   private streamed(event: Record<string, unknown>, parent: unknown): void {
     const delta = record(event.delta);
+    if (event.type === 'message_delta')
+      this.filled(parent, undefined, count(record(event.usage).output_tokens));
     // What a helper of the agent writes belongs to its own step, not to the answer.
     if (event.type !== 'content_block_delta' || typeof parent === 'string')
       return;
@@ -224,6 +266,8 @@ class StreamConversation {
   public mode?: string;
   public model?: string;
   public version?: string;
+  public window?: string;
+  public windows: readonly AgentWindow[] = [];
 
   /** Whether a picture can go inside a message. Only the stream of Claude Code is known to take one. */
   public get pictures(): boolean {
@@ -273,6 +317,27 @@ class StreamConversation {
     });
   }
 
+  /** Whether the agent takes its own command to shorten a conversation as a message. Only Claude Code is known to do so. */
+  public get compacts(): boolean {
+    return this.definition.id === 'claude';
+  }
+
+  /** The figures of this work describe the conversation as it was before, so none of them is given as its new size. */
+  public async compact(): Promise<AgentEnd> {
+    if (this.turn)
+      throw new AgentFailure('failed', `${this.definition.label} is still at work.`);
+    let turn: Turn | undefined;
+    const end = await new Promise<AgentEnd>(resolve => {
+      turn = this.turn = { end: resolve, pieces: false, spoke: false, stopping: false };
+      if (!this.process.write({ type: 'user', message: { role: 'user', content: '/compact' }, parent_tool_use_id: null })) {
+        this.turn = undefined;
+        resolve({ outcome: 'failed', detail: `${this.definition.label} is not running any more.` });
+      }
+    });
+    return end.outcome === 'completed' && !turn?.compacted ? { outcome: 'failed', detail: `${this.definition.label} found nothing to shorten.` }
+      : { outcome: end.outcome, detail: end.detail };
+  }
+
   public async stop(): Promise<void> {
     if (this.turn && !this.turn.stopping) {
       this.turn.stopping = true;
@@ -299,7 +364,13 @@ export async function connectStream(definition: AgentDefinition, cwd: string, en
   async function begin(folder: string, identity: readonly string[], handler: AgentHandler): Promise<StreamConversation> {
     const conversation = new StreamConversation(definition, [...definition.args, ...identity], folder, handler, environment);
     try {
-      await conversation.control({ subtype: 'initialize', hooks: null });
+      const hello = await conversation.control({ subtype: 'initialize', hooks: null });
+      conversation.windows = list(hello.models).map(record).flatMap(item => {
+        const id = text(item.value, 200);
+        const detail = text(item.description, 400);
+        const tokens = id && statedWindow(id, `${text(item.displayName, 200) ?? ''} ${detail ?? ''}`);
+        return id && tokens ? [{ id, label: text(item.displayName, 200) ?? id, detail, tokens }] : [];
+      });
     } catch (error) {
       conversation.dispose();
       throw error;
@@ -342,6 +413,17 @@ export async function connectStream(definition: AgentDefinition, cwd: string, en
         },
         get model() {
           return conversation.model;
+        },
+        get window() {
+          return conversation.window;
+        },
+        windows: conversation.windows,
+        ...(conversation.compacts ? { compact: () => conversation.compact() } : {}),
+        async setWindow(window) {
+          if (!conversation.windows.some(item => item.id === window))
+            throw new AgentFailure('failed', `${label} no longer offers this window.`);
+          await conversation.control({ subtype: 'set_model', model: window });
+          conversation.window = window;
         },
         async send(message, sent) {
           const end = await conversation.send(message, sent);

@@ -98,6 +98,13 @@ export type AgentTurn = Readonly<{
   /** The agent went on with an earlier conversation. */
   continued: boolean;
   sentUtc: string;
+  /** Who answered before, when that changed, and the estimated size of what Alphanso passed on instead of everything. */
+  switched?: Readonly<{
+    from: string;
+    fromModel?: string;
+    full?: number;
+    passed?: number
+  }>;
   text: Readonly<{
     bytes: number;
     sha256: string
@@ -129,6 +136,8 @@ export type AgentTurn = Readonly<{
   usage?: Readonly<{
     contextRequests?: readonly import('./request-context.js').ContextReceipt[];
     cachedTokens?: number;
+    contextLimit?: number;
+    contextTokens?: number;
     costUsd?: number;
     inputTokens?: number;
     outputTokens?: number

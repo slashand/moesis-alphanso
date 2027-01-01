@@ -30,6 +30,8 @@ import type { PaletteRequest } from './project-commands.js';
 import { AttachmentChanged } from './project-session-service.js';
 import type { EvidenceView, ProjectAttachment, ProjectSessionService, StorageFacts, WorkspaceProject } from './project-session-service.js';
 import { editorAccess } from './editor-access.js';
+import { colorsSetting, pageColors } from './page-colors.js';
+import type { PageColors } from './page-colors.js';
 import { picturesSent } from './project-pictures.js';
 import type { Pictures } from './project-pictures.js';
 import { historyOf, projectAtlas } from './project-atlas.js';
@@ -103,6 +105,12 @@ export type SubmissionResult = {
 
 /** The message contract accepted from the Moesis editor webview. Everything else is ignored. */
 type Request =
+  | {
+    type: 'room';
+    choice: string;
+    project: string;
+    session: string
+  }
   | ContextPreview
   | DeckRequest
   | WorkRequest
@@ -208,7 +216,7 @@ type Request =
     role?: ViewRole
   }
   | {
-    type: 'accountChoices' | 'agentTerminal' | 'newObjective'
+    type: 'accountChoices' | 'agentTerminal' | 'home' | 'newObjective'
   }
   | {
     type: 'project';
@@ -220,6 +228,10 @@ type Request =
   | {
     type: 'reveal';
     path: string
+  }
+  | {
+    type: 'colors';
+    value: PageColors
   }
   | {
     type: 'scope';
@@ -271,6 +283,9 @@ function decodeRequest(value: unknown): Request | undefined {
       return decodePalette(message);
     case 'question':
       return decodeTurn(message);
+    case 'room':
+      return text(message.project, 64) && text(message.session, 36) && text(message.choice, 220) && /^(?:fresh|keep|look|window\..+)$/.test(message.choice)
+        ? { type: 'room', choice: message.choice, project: message.project, session: message.session } : undefined;
     case 'handoff':
       return (message.step === 'create' || message.step === 'list' || message.step === 'show') && text(message.project, 64) && text(message.session, 36) &&
         Number.isSafeInteger(message.revision) && (message.id === undefined || text(message.id, 64))
@@ -325,6 +340,7 @@ function decodeRequest(value: unknown): Request | undefined {
       return undefined;
     case 'agentTerminal':
     case 'ready':
+    case 'home':
     case 'newObjective':
     case 'voiceInstall':
       return { type: message.type };
@@ -338,6 +354,8 @@ function decodeRequest(value: unknown): Request | undefined {
       return text(message.identity, 64) ? { type: 'project', identity: message.identity } : undefined;
     case 'session':
       return text(message.id, 36) ? { type: 'session', id: message.id, fresh: message.fresh === true } : undefined;
+    case 'colors':
+      return message.value === 'editor' || message.value === 'moesis' ? { type: 'colors', value: message.value } : undefined;
     case 'scope':
       return text(message.scope, 1024) ? { type: 'scope', scope: message.scope } : undefined;
     case 'source':
@@ -435,26 +453,26 @@ function shell(webview: vscode.Webview, extension: vscode.Uri, nonce: string, pa
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src ${webview.cspSource}; style-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}' 'strict-dynamic'; worker-src blob:">
   <link rel="stylesheet" href="${media('project-workspace.css')}"><link rel="stylesheet" href="${media('project-live.css')}"><link rel="stylesheet" href="${media('project-work.css')}"><link rel="stylesheet" href="${media('project-composer.css')}"><link rel="stylesheet" href="${media('project-atlas.css')}"><title>Moesis</title></head>
-  <body data-platform="${process.platform === 'darwin' ? 'mac' : 'other'}"><div id="app" data-pane="${pane}" data-logo="${media('moesis-icon.png')}" aria-live="polite"><div class="top-progress" role="progressbar" aria-label="Loading the project"></div><p class="loading">Loading the project…</p></div>
-  <script nonce="${nonce}" src="${media('icons.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-work.js')}"></script>
-  <script nonce="${nonce}" src="${media('vendor/sax.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-mentions.js')}"></script>
-  <script nonce="${nonce}" src="${media('reference-readers.js')}"></script>
-  <script nonce="${nonce}" src="${media('alphanso-visual.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-references.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-composer.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-turn.js')}"></script>
-  <script nonce="${nonce}" src="${media('vendor/d3.min.js')}"></script>
-  <script nonce="${nonce}" src="${media('atlas-analysis.js')}"></script>
-  <script nonce="${nonce}" src="${media('atlas-space.js')}"></script>
-  <script nonce="${nonce}" src="${media('atlas-plots.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-path.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-atlas.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-live.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-results.js')}"></script>
-  <script nonce="${nonce}" src="${media('project-workspace.js')}"></script>
-  <script type="module" nonce="${nonce}" src="${media('project-scene.js')}"></script></body></html>`;
+  <body data-colors="${pageColors()}" data-platform="${process.platform === 'darwin' ? 'mac' : 'other'}"><div id="app" data-pane="${pane}" data-logo="${media('moesis-icon.png')}" aria-live="polite"><div class="top-progress" role="progressbar" aria-label="Loading the project"></div><p class="loading">Loading the project…</p></div>
+  <script defer nonce="${nonce}" src="${media('icons.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-work.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('vendor/sax.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-mentions.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('reference-readers.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('alphanso-visual.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-references.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-composer.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-turn.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('vendor/d3.min.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('atlas-analysis.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('atlas-space.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('atlas-plots.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-path.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-atlas.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-live.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-results.js')}"></script>
+  <script defer nonce="${nonce}" src="${media('project-workspace.js')}"></script>
+  </body></html>`;
 }
 
 /** The Moesis editor: a conversation with the developer's own agent, the evidence about its work and the project map. */
@@ -568,7 +586,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
             panel.follow(project);
         }, 200));
     },
-    handoff: async (project, session) => links.handoffs()?.text(project, session),
+    handoff: async (project, session, recipient, turns) => links.handoffs()?.pass(project, session, recipient, turns),
     receipts: () => new AnswerReceiptStore(service.homes().alphanso.path),
     report: ({ checks, project, session, index }, turn) => intelligence.report(project, session, turn, JSON.stringify([index?.identity, session.criteria, checks.map(check => check.state)])),
     stream(project, session) {
@@ -650,7 +668,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
   }
 
   /** Hands a submitted message to the chosen agent and shows how it goes on the page of its objective. */
-  function answer(controller: PanelController, project: WorkspaceProject, session: ProjectSession, { attachment, handoff = false, reviewed }: Pick<Submission, 'attachment' | 'handoff'> & {
+  function answer(controller: PanelController, project: WorkspaceProject, session: ProjectSession, { attachment, handoff = false, reviewed }: Pick<Submission, 'attachment'> & {
+    handoff?: TurnExtras['handoff'];
     reviewed?: ReviewedBatch
   } = {}, followUp?: TurnExtras['followUp']): void {
     const sharing = briefs();
@@ -716,6 +735,11 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     private notice = '';
     private rendering: Promise<void> = Promise.resolve();
     private scheduled = false;
+    private collecting = false;
+    private firstDraw = true;
+    private subscribed = false;
+    private deliverFirst?: () => boolean;
+    private showDraft?: () => void;
     private stale = false;
     /** Orders the tabs of a project by the time at which they were last in front. */
     public used = ++uses;
@@ -745,6 +769,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
           turns.revoke(this.state.projectIdentity, this.state.sessionId);
       }, undefined, context.subscriptions);
       panel.onDidDispose(() => {
+        this.deliverFirst = undefined;
         panels.delete(this);
         if (!ending)
           keepTab(this.tab, undefined);
@@ -762,6 +787,10 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       panel.webview.html = shell(panel.webview, context.extensionUri, randomUUID().replaceAll('-', ''), pane);
       panel.webview.onDidReceiveMessage(value => this.receive(value, panel), undefined, context.subscriptions);
       panel.onDidChangeViewState(() => {
+        if (!panel.visible && this.deliverFirst) {
+          this.deliverFirst = undefined;
+          this.stale = true;
+        }
         if (panel.visible && this.stale)
           this.render();
       }, undefined, context.subscriptions);
@@ -864,14 +893,13 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     }
 
     private async model() {
-      const projects = await service.projects();
-      const chosen = await this.project();
+      const [projects, chosen] = await Promise.all([service.projects(), this.project()]);
       if (!vscode.workspace.isTrusted)
         this.assessments.clear();
       const access = editorAccess(links.plan());
       const base = {
         costs: access.costs,
-        projects: projects.map(item => ({ identity: item.identity, name: item.name })), trusted: vscode.workspace.isTrusted,
+        projects: projects.map(item => ({ identity: item.identity, name: item.name })), trusted: vscode.workspace.isTrusted, colors: pageColors(),
         busy: this.busy, error: this.error, notice: this.notice, storageOpen: Boolean(this.state.storage),
         plan: planOf(links.plan()), mapWidth: context.globalState.get<number>(mapWidthKey), sash: sashSettings()
       };
@@ -879,15 +907,48 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       if (!chosen)
         return { ...base, project: undefined };
       await service.reconcile(chosen);
-      let current: ProjectIndex | undefined;
+      const sessionRows = (sessions: readonly ProjectSession[]) => sessions.map(item => ({
+        id: item.id, objective: latestQuestion(item), updatedUtc: item.updatedUtc,
+        running: item.evidence.some(entry => entry.outcome === 'running')
+      }));
+      const tabMovesFocus = vscode.workspace.getConfiguration('editor').get('tabFocusMode', false) ||
+        vscode.workspace.getConfiguration('editor').get<string>('accessibilitySupport') === 'on';
+      // A new conversation has no saved turn, evidence or index-dependent choice.
+      // Resolve its real composer in parallel with the map. Never reconstruct a
+      // restored conversation or show controls for a stale project or profile.
+      const state = this.state;
+      const scope = links.scope();
+      const revision = composer.revision();
+      const canStart = this.firstDraw && !this.busy && !this.error && base.trusted && !state.sessionId && !state.storage && !this.map;
+      const currentDraft = () => state === this.state && scope === links.scope() &&
+        revision === composer.revision() && vscode.workspace.isTrusted;
       let indexError = '';
-      try {
-        current = vscode.workspace.isTrusted ? await service.index(chosen) : undefined;
-      } catch (error) {
-        indexError = error instanceof WorkRefusal ? 'This map is not read while another project is your Free project. Saved objectives, checks and decisions stay here to read.'
-          : error instanceof Error ? error.message : 'The project could not be indexed.';
-      }
-      const listed = await service.list(chosen);
+      const [current, [listed, early]] = await Promise.all([
+        vscode.workspace.isTrusted ? service.index(chosen).catch(error => {
+          indexError = error instanceof WorkRefusal ? 'This map is not read while another project is your Free project. Saved objectives, checks and decisions stay here to read.'
+            : error instanceof Error ? error.message : 'The project could not be indexed.';
+          return undefined;
+        }) : undefined,
+        Promise.all([
+          service.list(chosen),
+          canStart ? composer.model(chosen, this.owner(chosen, undefined)) : undefined
+        ]).then(result => {
+          const [list, selection] = result;
+          if (!selection || !currentDraft() || !this.collecting) return result;
+          this.showDraft = () => {
+            if (!this.subscribed || !this.panel.visible || !panels.has(this) || !currentDraft()) return;
+            this.showDraft = undefined;
+            void this.panel.webview.postMessage({ type: 'model', state, model: {
+              ...base, pane: 'split', tabMovesFocus, project: { identity: chosen.identity, name: chosen.name, root: chosen.root },
+              composer: selection, work: work.view(chosen), pictures: links.pictures(), brief: briefs(),
+              sessions: sessionRows(list.sessions),
+              unreadableSessions: list.unreadable.length, activity: { edits: [], overlaps: [], runs: [] }
+            } }).then(undefined, () => { /* Closed before the initial map was ready. */ });
+          };
+          this.showDraft();
+          return result;
+        })
+      ]);
       let session = this.state.sessionId ? await service.read(chosen, this.state.sessionId) : undefined;
       if (this.state.sessionId && !session)
         this.state = { ...this.state, sessionId: undefined };
@@ -919,14 +980,14 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       if (current)
         await turns.recall(chosen.identity, current, listed.sessions);
       const last = session && await turns.lastAgent(chosen.identity, session.id);
-      const composed = await composer.model(chosen, this.owner(chosen, session));
+      const composed = early && !session && currentDraft()
+        ? early : await composer.model(chosen, this.owner(chosen, session));
       const storage = this.state.storage ? { ...await service.storage(chosen) satisfies StorageFacts, areas: await composer.inventory() } : undefined;
       return {
         ...base, indexError, work: work.view(chosen),
         project: { identity: chosen.identity, name: chosen.name, root: chosen.root },
         composer: { ...composed, handoffFrom: last && !composed.local && composed.agentId !== last.id ? last.label : undefined }, reveal: this.reveal, target: this.target,
-        tabMovesFocus: vscode.workspace.getConfiguration('editor').get('tabFocusMode', false) ||
-          vscode.workspace.getConfiguration('editor').get<string>('accessibilitySupport') === 'on',
+        tabMovesFocus,
         runsAvailable: canSeeActivity, workflow,
         activity: { edits: live ? activity.edits : [], overlaps: live || pictures.team !== 'off' ? activity.overlaps : [], runs: live ? turns.runs(chosen.identity) : [] }, pictures, brief: briefs(),
         skills: await skills.offers(chosen, listed.sessions, await turns.stored(chosen.identity)).catch(() => []),
@@ -935,10 +996,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
           gitAvailable: changes !== undefined, changes: (changes ?? []).slice(0, 30)
         },
         view, highlight: view ? { ...highlight(view, session, checks), active: activeNodes(view, live ? activity.edits : []) } : undefined,
-        sessions: listed.sessions.map(item => ({
-          id: item.id, objective: latestQuestion(item), updatedUtc: item.updatedUtc,
-          running: item.evidence.some(entry => entry.outcome === 'running')
-        })),
+        sessions: sessionRows(listed.sessions),
         unreadableSessions: listed.unreadable.length,
         session: session && {
           id: session.id, objective: latestQuestion(session), title: session.objective, turn: turn && { ...turn, activity: canSeeActivity ? turn.activity : undefined }, handoff, savedAnswers, criteria, criteriaLimit: maximumCriteria, createdUtc: session.createdUtc, updatedUtc: session.updatedUtc, file: service.sessionFile(chosen, session.id),
@@ -946,7 +1004,8 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
             : { id: item.id, question: item.question, observedUtc: item.observedUtc, indexIdentity: item.indexIdentity }),
           checks: checks.map(check => ({ ...check, key: checkKey(check) })), unsupported: latest?.checks.unsupported ?? [], rules: latest?.checks.rules ?? [], evidence,
           revision: session.revision, review, answer: review ? projectAnswer(session, current, review, dirty) : undefined, assessment: review && access.managed ? this.assessments.view(session, review) : undefined,
-          indexChanged: Boolean(current && latest && current.identity !== latest.indexIdentity)
+          indexChanged: Boolean(current && latest && current.identity !== latest.indexIdentity),
+          room: composed.local ? undefined : turns.room(chosen.identity, session.id, composed.agentId)
         },
         storage
       };
@@ -988,6 +1047,20 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       const request = decodeRequest(value);
       if (!request)
         return;
+      if (request.type === 'ready') {
+        // A model already being collected will reach this subscribed renderer.
+        // Do not queue another scan or clear the outcome of an ongoing action.
+        if (origin === this.panel) {
+          this.subscribed = true;
+          const deliver = this.deliverFirst;
+          this.deliverFirst = undefined;
+          if (deliver?.()) return;
+          this.showDraft?.();
+        }
+        if (!this.collecting)
+          this.render();
+        return;
+      }
       if (request.type === 'composerMenu') {
         const chosen = await this.project();
         const session = await this.session();
@@ -1121,8 +1194,6 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     private async handle(request: Exclude<Request, ComposerMenuRequest>): Promise<void> {
       const chosen = await this.project();
       switch (request.type) {
-        case 'ready':
-          return;
         case 'accountChoices':
           return links.loadChoices?.();
         case 'accountView':
@@ -1221,6 +1292,11 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
           }).finally(() => this.render());
           return;
         }
+        case 'room': {
+          const session = await this.shown(chosen, request);
+          await turns.makeRoom(chosen!, session, request.choice);
+          return;
+        }
         case 'handoff': {
           const session = await this.shown(chosen, request);
           const handoffs = links.handoffs();
@@ -1282,6 +1358,19 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
         }
         case 'newObjective':
           await open({ identity: chosen?.identity, sessionId: null, focusComposer: true, fresh: true });
+          return;
+        case 'home': {
+          // A start page that is open already is shown. Otherwise this tab becomes it, unless its agent is still at work.
+          const { sessionId } = this.state;
+          const start = tabsOf(chosen?.identity).find(item => item !== this && !item.state.sessionId && !item.state.storage);
+          if (start)
+            start.panel.reveal();
+          else
+            await open({ identity: chosen?.identity, sessionId: null, focusComposer: true, fresh: Boolean(sessionId && turns.waiting(sessionId)) });
+          return;
+        }
+        case 'colors':
+          await vscode.workspace.getConfiguration('moesis').update(colorsSetting, request.value, vscode.ConfigurationTarget.Global);
           return;
         case 'project': {
           const next = await service.select(request.identity);
@@ -1355,6 +1444,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     }
 
     public render(): void {
+      this.deliverFirst = undefined;
       // A hidden tab keeps its page. It is drawn once when it comes to the front, however much changed meanwhile.
       if (!this.panel.visible && !this.map?.visible) {
         this.stale = true;
@@ -1367,11 +1457,34 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       this.rendering = this.rendering.then(async () => {
         this.scheduled = false;
         const scope = links.scope();
+        const revision = composer.revision();
+        const initial = this.state;
+        this.collecting = true;
         const model = await this.model().catch(error => ({ error: error instanceof Error ? error.message : 'Moesis could not read this project.', projects: [] }));
+        this.collecting = false;
+        this.showDraft = undefined;
+        this.firstDraw = false;
         if (scope !== links.scope())
           return;
+        const send = () => this.panel.webview.postMessage({
+          type: 'model', model: { ...model, pane: this.map ? 'conversation' : 'split' }, state: this.state
+        });
+        // A fast first scan can finish before the webview has a listener.
+        // Deliver that snapshot once, never across a redraw, tab or grant change.
+        if (!this.subscribed && !this.map && !this.scheduled && this.panel.visible && panels.has(this)
+          && initial === this.state && !initial.sessionId && !initial.storage && 'trusted' in model && model.trusted) {
+          this.deliverFirst = () => {
+            if (this.map || !this.panel.visible || !panels.has(this) || initial !== this.state ||
+              scope !== links.scope() || revision !== composer.revision() || !vscode.workspace.isTrusted) return false;
+            void send().then(delivered => {
+              if (!delivered && panels.has(this)) this.render();
+            }, () => { /* The panel closed. A restored page requests a new model. */ });
+            return true;
+          };
+          return;
+        }
         await Promise.all([
-          this.panel.webview.postMessage({ type: 'model', model: { ...model, pane: this.map ? 'conversation' : 'split' }, state: this.state }),
+          send(),
           this.map?.webview.postMessage({ type: 'model', model: { ...model, pane: 'map' }, state: this.state })
         ]);
       }).catch(() => {
@@ -1486,7 +1599,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     if ((await service.project())?.identity !== request.project)
       return { ...result, message: 'The message is saved with the project in which you wrote it and was not sent. Open it there to send it.' };
     agents.adopt(`${asked.identity}/sidebar`, `${asked.identity}/${session.id}`);
-    answer(await open({ identity: request.project, sessionId: session.id, own: true }), asked, session, { attachment: request.attachment, handoff: request.handoff, reviewed });
+    answer(await open({ identity: request.project, sessionId: session.id, own: true }), asked, session, { attachment: request.attachment, handoff: request.handoff || 'auto', reviewed });
     return result;
   }
 
@@ -1536,7 +1649,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       renderAll();
     }),
     vscode.workspace.onDidChangeConfiguration(event => {
-      if (['moesis.composer.suggestions', 'editor.tabFocusMode', 'editor.accessibilitySupport'].some(key => event.affectsConfiguration(key)))
+      if ([`moesis.${colorsSetting}`, 'moesis.composer.suggestions', 'editor.tabFocusMode', 'editor.accessibilitySupport'].some(key => event.affectsConfiguration(key)))
         renderAll();
     }),
     intelligence.changed(identity => {
@@ -1633,6 +1746,7 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
       return result;
     },
     delegate,
+    used: turns.used,
     /** An agent is working on a message in this window. */
     questionBusy: turns.busy,
     refresh: () => {
@@ -1649,9 +1763,12 @@ export function registerProjectWorkspace(context: vscode.ExtensionContext, servi
     /** Tabs that have no question yet, with the profile chosen in each. */
     async blanks(identity: string) {
       const blank = tabsOf(identity).filter(item => !item.state.sessionId);
-      return Promise.all(blank.map(async item => ({
-        tab: item.tab, active: item.panel.active, profile: (await composer.strategy(identity, { profileId: item.state.profileId })).profileLabel
-      })));
+      // A refresh can invalidate profile discovery while the sidebar is opening.
+      // A missing display label must not discard the project or select a fallback.
+      return Promise.all(blank.map(async item => {
+        const choice = await composer.strategy(identity, { profileId: item.state.profileId }).catch(() => undefined);
+        return { tab: item.tab, active: item.panel.active, profile: choice?.profileLabel ?? 'Profile unavailable' };
+      }));
     },
     revealTab: (tab: string) => [...panels].find(item => item.tab === tab)?.panel.reveal(),
     progress: turns.progress,

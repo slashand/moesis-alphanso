@@ -1,4 +1,5 @@
 import type { AccountView, FreeProjectView } from './account.js';
+import type { Worker } from './agent-conversation.js';
 import type { DictationState } from './dictation.js';
 import type { IndexView, RecentProject } from './project-session-service.js';
 import type { WorkView } from './project-work.js';
@@ -73,7 +74,9 @@ export type SidebarModel = {
     profile: string;
     profileId: string;
     /** The objective that a message from the sidebar continues, or empty for a new one. */
-    session: string
+    session: string;
+    /** Who worked in this project, the latest first, with the figures that each one reported. A missing one is unknown. */
+    used: readonly Worker[]
   };
   managed: {
     state: 'available' | 'unchecked' | 'unavailable';
@@ -126,8 +129,8 @@ export function sidebarShell(nonce: string, cspSource: string, assets: {
   <link rel="stylesheet" href="${escapeHtml(assets.style)}"><link rel="stylesheet" href="${escapeHtml(assets.workStyle)}"><link rel="stylesheet" href="${escapeHtml(assets.composerStyle)}"><title>Moesis</title></head>
   <body><div id="app" data-moesis="${escapeHtml(assets.moesis)}" data-alphanso="${escapeHtml(assets.alphanso)}">
   <div class="boot" aria-hidden="true"><span></span><span></span><span></span></div></div>
-  <script nonce="${nonce}" src="${escapeHtml(assets.iconScript)}"></script>
-  <script nonce="${nonce}" src="${escapeHtml(assets.workScript)}"></script>
-  ${assets.composerScripts.map(script => `<script nonce="${nonce}" src="${escapeHtml(script)}"></script>`).join('\n  ')}
-  <script nonce="${nonce}" src="${escapeHtml(assets.script)}"></script></body></html>`;
+  <script defer nonce="${nonce}" src="${escapeHtml(assets.iconScript)}"></script>
+  <script defer nonce="${nonce}" src="${escapeHtml(assets.workScript)}"></script>
+  ${assets.composerScripts.map(script => `<script defer nonce="${nonce}" src="${escapeHtml(script)}"></script>`).join('\n  ')}
+  <script defer nonce="${nonce}" src="${escapeHtml(assets.script)}"></script></body></html>`;
 }
