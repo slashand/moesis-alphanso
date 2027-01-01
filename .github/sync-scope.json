@@ -244,6 +244,12 @@
     "packages/workspace/src/public-repository.ts",
     "packages/workspace/src/work-facts.ts",
     "tests/source-control-boundaries.test.mjs",
-    "tests/webview-boundaries.test.mjs"
+    "tests/webview-boundaries.test.mjs",
+    "apps/vscode/src/page-colors.ts",
+    "packages/alphanso/src/context-switch.ts",
+    "packages/alphanso/src/push-review.ts",
+    "packages/alphanso/test/context-switch.test.mjs",
+    "packages/ui/engineering-push.js",
+    "packages/workspace/src/push-state.ts"
   ]
 }
